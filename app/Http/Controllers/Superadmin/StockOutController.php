@@ -7,6 +7,7 @@ use App\Models\Brand;
 use App\Models\BundleItem;
 use App\Models\Category;
 use App\Models\Konveksi;
+use App\Models\KonfirmasiBarang;
 use App\Models\Period;
 use App\Models\Product;
 use App\Models\ProductVariant;
@@ -113,6 +114,23 @@ class StockOutController extends Controller
                 ->all();
         }
 
+        $appliedKonfirmasiMap = [];
+        if (
+            $stockOuts->isNotEmpty()
+            && Schema::hasTable('konfirmasi_barang')
+            && Schema::hasColumn('konfirmasi_barang', 'applied_stock_out_id')
+            && Schema::hasColumn('konfirmasi_barang', 'selisih_profit')
+        ) {
+            $appliedKonfirmasiMap = DB::table('konfirmasi_barang')
+                ->whereIn('applied_stock_out_id', $stockOuts->pluck('id')->all())
+                ->where('status', 'applied')
+                ->selectRaw('applied_stock_out_id, COUNT(*) as count_applied, COALESCE(SUM(selisih_profit), 0) as total_selisih')
+                ->groupBy('applied_stock_out_id')
+                ->get()
+                ->keyBy('applied_stock_out_id')
+                ->all();
+        }
+
         $totalQty = 0;
         $totalHpp = 0.0;
         $totalBruto = 0.0;
@@ -125,6 +143,9 @@ class StockOutController extends Controller
                 : (float) ($computedHppMap[$so->id] ?? 0);
             $so->total_amount = $rowHpp;
             $so->detail_key = StockOut::encodeRouteKey((int) $so->id);
+            $konfMeta = $appliedKonfirmasiMap[$so->id] ?? null;
+            $so->applied_konfirmasi_count = $konfMeta ? (int) $konfMeta->count_applied : 0;
+            $so->applied_selisih_profit = $konfMeta ? (float) $konfMeta->total_selisih : 0.0;
 
             $rowBersih = (float) ($so->total_selling_price ?? 0);
             $rowBruto = (float) ($so->bruto ?? 0);
@@ -225,10 +246,22 @@ class StockOutController extends Controller
 
     public function create()
     {
-        $activePeriod = Period::where('is_active', true)->first();
+        $periodCols = $this->getTableColumns('periods');
+        $periodSelect = ['id', 'name'];
+        if (isset($periodCols['is_active'])) {
+            $periodSelect[] = 'is_active';
+        }
+        if (isset($periodCols['is_public'])) {
+            $periodSelect[] = 'is_public';
+        }
+
+        $periods = Period::select($periodSelect)->latest('id')->get();
+        $activePeriod = $periods->first(function ($p) {
+            return (bool) ($p->is_active ?? $p->is_public ?? false);
+        }) ?? $periods->first();
+
         $warehouses = Warehouse::select('id', 'name')->get();
         $stores = Store::with('seller:id,seller_name')->select('id', 'seller_id', 'store_name', 'marketplace')->get();
-        $periods = Period::select('id', 'name', 'is_active')->latest()->get();
         $sellers = Seller::select('id', 'seller_name')->get();
         $konveksis = Konveksi::select('id', 'name')->get();
         $categories = Category::select('id', 'name')->get();
@@ -298,12 +331,67 @@ class StockOutController extends Controller
             ];
         }
 
-        $items = $stockOut->items->map(function ($item) {
+        $konfirmasiMap = [];
+        $konfirmasiList = [];
+        $konfirmasiTotalHppAwal = 0.0;
+        $konfirmasiTotalHppBaru = 0.0;
+        $konfirmasiTotalSelisih = 0.0;
+
+        if (
+            Schema::hasTable('konfirmasi_barang')
+            && Schema::hasColumn('konfirmasi_barang', 'applied_stock_out_id')
+            && Schema::hasColumn('stock_out_items', 'konfirmasi_barang_id')
+        ) {
+            $appliedKonfs = KonfirmasiBarang::query()
+                ->where('applied_stock_out_id', $stockOut->id)
+                ->where('status', 'applied')
+                ->with('items')
+                ->orderBy('created_at')
+                ->get();
+
+            foreach ($appliedKonfs as $kb) {
+                $hppAwalTotal = (float) ($kb->total_hpp_awal ?? 0);
+                $hppBaruTotal = (float) ($kb->total_hpp_konfirmasi ?? 0);
+                $selisih = (float) ($kb->selisih_profit ?? ($hppAwalTotal - $hppBaruTotal));
+
+                $konfirmasiTotalHppAwal += $hppAwalTotal;
+                $konfirmasiTotalHppBaru += $hppBaruTotal;
+                $konfirmasiTotalSelisih += $selisih;
+
+                $formattedKb = [
+                    'id' => $kb->id,
+                    'tanggal' => $kb->tanggal ? $kb->tanggal->format('Y-m-d') : null,
+                    'barang_awal' => $kb->barang_awal,
+                    'size_awal' => $kb->size_awal,
+                    'total_qty' => (int) $kb->total_qty,
+                    'hpp_awal' => (float) ($kb->hpp_awal ?? 0),
+                    'total_hpp_awal' => $hppAwalTotal,
+                    'total_hpp_konfirmasi' => $hppBaruTotal,
+                    'selisih_profit' => $selisih,
+                    'applied_at' => $kb->applied_at ? $kb->applied_at->format('Y-m-d H:i') : null,
+                    'items' => $kb->items->map(fn ($it) => [
+                        'id' => $it->id,
+                        'barang_konfirmasi' => $it->barang_konfirmasi,
+                        'size' => $it->size,
+                        'qty' => (int) $it->qty,
+                        'hpp' => (float) ($it->hpp ?? 0),
+                        'subtotal_hpp' => (float) ($it->subtotal_hpp ?? ((int) $it->qty * (float) ($it->hpp ?? 0))),
+                    ])->values()->all(),
+                ];
+
+                $konfirmasiMap[$kb->id] = $formattedKb;
+                $konfirmasiList[] = $formattedKb;
+            }
+        }
+
+        $items = $stockOut->items->map(function ($item) use ($konfirmasiMap) {
             $variant = $item->productVariant;
             $product = $variant?->product;
             $qty = (int) ($item->qty ?? 0);
             $price = (float) ($item->price ?? 0);
             $sellingPrice = (float) ($item->selling_price ?? 0);
+            $konfId = $item->konfirmasi_barang_id ?? null;
+            $konfData = $konfId && isset($konfirmasiMap[$konfId]) ? $konfirmasiMap[$konfId] : null;
 
             return [
                 'id' => $item->id,
@@ -319,6 +407,12 @@ class StockOutController extends Controller
                 'subtotal_hpp' => round($qty * $price, 2),
                 'selling_price' => $sellingPrice,
                 'subtotal_selling' => round($qty * $sellingPrice, 2),
+                'konfirmasi_barang_id' => $konfId,
+                'konfirmasi_badge' => $konfData ? [
+                    'barang_awal' => $konfData['barang_awal'],
+                    'size_awal' => $konfData['size_awal'],
+                    'selisih_profit' => $konfData['selisih_profit'],
+                ] : null,
             ];
         })->sort(function (array $a, array $b) {
             $baseA = $this->extractBaseSkuForSort($a['sku'], $a['size']);
@@ -373,6 +467,15 @@ class StockOutController extends Controller
                 'penjualan_bersih' => $penjualanBersih,
                 'biaya_marketplace' => $biayaMarketplace,
                 'estimasi_keuntungan' => $estimasiKeuntungan,
+            ],
+            'konfirmasiList' => $konfirmasiList,
+            'konfirmasiSummary' => [
+                'count' => count($konfirmasiList),
+                'total_hpp_awal' => $konfirmasiTotalHppAwal,
+                'total_hpp_konfirmasi' => $konfirmasiTotalHppBaru,
+                'total_selisih_profit' => $konfirmasiTotalSelisih,
+                'hpp_before_konfirmasi' => $totalHpp + $konfirmasiTotalSelisih,
+                'hpp_after_konfirmasi' => $totalHpp,
             ],
         ]);
     }

@@ -31,6 +31,8 @@
         total_selling_price: number;
         bruto?: number;
         items_sum_qty?: number;
+        applied_konfirmasi_count?: number;
+        applied_selisih_profit?: number;
         warehouse?: { id: number; name: string };
         store?: { id: number; store_name: string; seller?: { id: number; seller_name?: string; name?: string } };
         period?: { id: number; name: string };
@@ -394,7 +396,18 @@
                             <td class="px-4 py-3.5 text-xs text-slate-600 dark:text-slate-300 font-medium">{item.user?.name ?? '-'}</td>
                             
                             <!-- 4. Seller -->
-                            <td class="px-4 py-3.5 text-xs font-semibold text-slate-800 dark:text-slate-200">{getSellerName(item)}</td>
+                            <td class="px-4 py-3.5 text-xs font-semibold text-slate-800 dark:text-slate-200">
+                                <div>{getSellerName(item)}</div>
+                                {#if (item.applied_konfirmasi_count ?? 0) > 0}
+                                    {@const delta = Number(item.applied_selisih_profit ?? 0)}
+                                    <div class="mt-1 inline-flex flex-wrap items-center gap-1 rounded-md bg-violet-100 px-1.5 py-0.5 text-[10px] font-bold text-violet-700 dark:bg-violet-950/60 dark:text-violet-300">
+                                        <span>Dikonfirmasi ({item.applied_konfirmasi_count})</span>
+                                        <span class={delta > 0 ? 'text-emerald-600 dark:text-emerald-400' : delta < 0 ? 'text-rose-600 dark:text-rose-400' : ''}>
+                                            {delta > 0 ? `+${formatRupiah(delta)}` : formatRupiah(delta)}
+                                        </span>
+                                    </div>
+                                {/if}
+                            </td>
                             
                             <!-- 5. QTY Keluar -->
                             <td class="px-4 py-3.5 text-xs font-extrabold text-rose-600 dark:text-rose-400">-{rowQty.toLocaleString('id-ID')} pcs</td>

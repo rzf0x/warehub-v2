@@ -1831,9 +1831,11 @@
                 );
             }
             if (response.status === 403) {
-                throw new Error(
+                const err = new Error(
                     "Akses ditolak (HTTP 403). Firewall server memblokir request.",
-                );
+                ) as Error & { status?: number };
+                err.status = 403;
+                throw err;
             }
             if (response.status === 503 || response.status === 504) {
                 throw new Error(
@@ -1929,9 +1931,13 @@
                 throw new Error("Token sesi penyimpanan tidak diterima.");
             }
 
-            // 2. Send items & resis in small safe chunks
-            const ITEM_CHUNK_SIZE = 100;
-            const RESI_CHUNK_SIZE = 500;
+            // 2. Send items & resis in WAF/ModSecurity-safe small chunks
+            // OWASP CRS ModSecurity (rule 920380) membatasi total JSON arguments <= 255 per request:
+            // - 25 items × 5 fields = 127 args (< 255)
+            // - 50 resis × 3 fields = 152 args (< 255)
+            // Plus auto-halve retry jika WAF hosting memakai batas argumen lebih ketat.
+            const ITEM_CHUNK_SIZE = 25;
+            const RESI_CHUNK_SIZE = 50;
             const totalItemChunks = Math.ceil(
                 preparedItems.length / ITEM_CHUNK_SIZE,
             );
@@ -1941,20 +1947,38 @@
             const totalChunks = Math.max(1, totalItemChunks + totalResiChunks);
             let doneChunks = 0;
 
+            async function sendChunkAdaptive(
+                token: string,
+                type: "items" | "resis",
+                chunk: any[],
+            ): Promise<void> {
+                try {
+                    await postJsonSafe(
+                        "/superadmin/warehouse/stock-out/save-chunk",
+                        {
+                            token,
+                            type,
+                            chunk,
+                        },
+                    );
+                } catch (err: any) {
+                    if (err?.status === 403 && chunk.length > 5) {
+                        const mid = Math.ceil(chunk.length / 2);
+                        await sendChunkAdaptive(token, type, chunk.slice(0, mid));
+                        await sendChunkAdaptive(token, type, chunk.slice(mid));
+                        return;
+                    }
+                    throw err;
+                }
+            }
+
             saveStepLabel = "Tahap 2/3 • Mengirim Data Bertahap";
 
             for (let i = 0; i < preparedItems.length; i += ITEM_CHUNK_SIZE) {
                 const chunk = preparedItems.slice(i, i + ITEM_CHUNK_SIZE);
                 saveStatusText = `Mengirim batch item (${Math.min(i + chunk.length, preparedItems.length)} / ${preparedItems.length} item)...`;
 
-                await postJsonSafe(
-                    "/superadmin/warehouse/stock-out/save-chunk",
-                    {
-                        token: activeToken,
-                        type: "items",
-                        chunk,
-                    },
-                );
+                await sendChunkAdaptive(activeToken, "items", chunk);
 
                 saveSentItems += chunk.length;
                 doneChunks++;
@@ -1965,14 +1989,7 @@
                 const chunk = preparedResis.slice(i, i + RESI_CHUNK_SIZE);
                 saveStatusText = `Mengirim batch resi (${Math.min(i + chunk.length, preparedResis.length)} / ${preparedResis.length} resi)...`;
 
-                await postJsonSafe(
-                    "/superadmin/warehouse/stock-out/save-chunk",
-                    {
-                        token: activeToken,
-                        type: "resis",
-                        chunk,
-                    },
-                );
+                await sendChunkAdaptive(activeToken, "resis", chunk);
 
                 saveSentResis += chunk.length;
                 doneChunks++;

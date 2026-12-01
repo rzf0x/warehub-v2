@@ -1,5 +1,6 @@
 <script lang="ts">
     import AdminLayout from '@/layouts/AdminLayout.svelte';
+    import Modal from '@/components/Modal.svelte';
     import { Link } from '@inertiajs/svelte';
     import {
         ArrowLeft,
@@ -21,6 +22,9 @@
         ChevronRight,
         Filter,
         X,
+        PackageCheck,
+        Eye,
+        ArrowRightLeft,
     } from '@lucide/svelte';
 
     interface DetailItem {
@@ -37,6 +41,35 @@
         subtotal_hpp: number;
         selling_price: number;
         subtotal_selling: number;
+        konfirmasi_barang_id?: string | null;
+        konfirmasi_badge?: {
+            barang_awal: string;
+            size_awal?: string | null;
+            selisih_profit: number;
+        } | null;
+    }
+
+    interface AppliedKonfirmasiItem {
+        id: string;
+        barang_konfirmasi: string;
+        size: string | null;
+        qty: number;
+        hpp: number;
+        subtotal_hpp: number;
+    }
+
+    interface AppliedKonfirmasiRecord {
+        id: string;
+        tanggal: string | null;
+        barang_awal: string;
+        size_awal: string | null;
+        total_qty: number;
+        hpp_awal: number;
+        total_hpp_awal: number;
+        total_hpp_konfirmasi: number;
+        selisih_profit: number;
+        applied_at: string | null;
+        items: AppliedKonfirmasiItem[];
     }
 
     interface ResiRow {
@@ -57,6 +90,15 @@
             penjualan_bersih: 0,
             biaya_marketplace: 0,
             estimasi_keuntungan: 0,
+        },
+        konfirmasiList = [],
+        konfirmasiSummary = {
+            count: 0,
+            total_hpp_awal: 0,
+            total_hpp_konfirmasi: 0,
+            total_selisih_profit: 0,
+            hpp_before_konfirmasi: 0,
+            hpp_after_konfirmasi: 0,
         },
     }: {
         stockOut: {
@@ -80,7 +122,28 @@
             biaya_marketplace: number;
             estimasi_keuntungan: number;
         };
+        konfirmasiList?: AppliedKonfirmasiRecord[];
+        konfirmasiSummary?: {
+            count: number;
+            total_hpp_awal: number;
+            total_hpp_konfirmasi: number;
+            total_selisih_profit: number;
+            hpp_before_konfirmasi: number;
+            hpp_after_konfirmasi: number;
+        };
     } = $props();
+
+    let isKonfirmasiModalOpen = $state(false);
+    let selectedKonfirmasi = $state<AppliedKonfirmasiRecord | null>(null);
+
+    function openKonfirmasiDetail(konfId: string | null | undefined) {
+        if (!konfId) return;
+        const found = konfirmasiList.find((k) => k.id === konfId) ?? null;
+        if (found) {
+            selectedKonfirmasi = found;
+            isKonfirmasiModalOpen = true;
+        }
+    }
 
     let itemSearch = $state('');
     let selectedBaseSkus = $state<string[]>([]);
@@ -488,6 +551,46 @@
             {/if}
         </div>
 
+        {#if konfirmasiSummary.count > 0}
+            <div class="mx-4 mt-4 rounded-2xl border border-violet-200 bg-violet-50/70 p-4 dark:border-violet-900/60 dark:bg-violet-950/30">
+                <div class="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                    <div class="flex items-start gap-2.5">
+                        <div class="rounded-xl bg-violet-100 p-2 text-violet-600 dark:bg-violet-950/80 dark:text-violet-400">
+                            <PackageCheck class="h-5 w-5" />
+                        </div>
+                        <div>
+                            <div class="text-xs font-bold text-slate-900 dark:text-white">
+                                Transaksi Ini Memiliki {konfirmasiSummary.count} Konfirmasi Barang Diterapkan
+                            </div>
+                            <div class="mt-0.5 text-[11px] text-slate-600 dark:text-slate-300">
+                                HPP Sebelum Konfirmasi: <strong>{formatRupiah(konfirmasiSummary.hpp_before_konfirmasi)}</strong>
+                                <ArrowRightLeft class="mx-1 inline h-3 w-3 text-slate-400" />
+                                HPP Sesudah Konfirmasi: <strong>{formatRupiah(konfirmasiSummary.hpp_after_konfirmasi)}</strong>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="text-left lg:text-right">
+                        <div class="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                            Dampak Selisih Profit / Minus
+                        </div>
+                        <div
+                            class="text-base font-extrabold {konfirmasiSummary.total_selisih_profit > 0
+                                ? 'text-emerald-600 dark:text-emerald-400'
+                                : konfirmasiSummary.total_selisih_profit < 0
+                                  ? 'text-rose-600 dark:text-rose-400'
+                                  : 'text-slate-600'}"
+                        >
+                            {konfirmasiSummary.total_selisih_profit > 0
+                                ? `+${formatRupiah(konfirmasiSummary.total_selisih_profit)} (Profit Naik)`
+                                : konfirmasiSummary.total_selisih_profit < 0
+                                  ? `${formatRupiah(konfirmasiSummary.total_selisih_profit)} (Minus)`
+                                  : 'Rp 0 (Impas)'}
+                        </div>
+                    </div>
+                </div>
+            </div>
+        {/if}
+
         <div class="overflow-x-auto">
             <table class="w-full text-left text-xs text-slate-600 dark:text-slate-400">
                 <thead class="bg-slate-50 dark:bg-slate-800/50 uppercase font-semibold text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
@@ -518,6 +621,22 @@
                                     {/if}
                                 </div>
                                 <div class="text-[11px] text-slate-500 dark:text-slate-400">{item.product_name}</div>
+                                {#if item.konfirmasi_barang_id && item.konfirmasi_badge}
+                                    <div class="mt-1.5 flex flex-wrap items-center gap-1.5">
+                                        <span class="inline-flex items-center gap-1 rounded-md bg-violet-100 px-2 py-0.5 text-[10px] font-bold text-violet-700 dark:bg-violet-950/60 dark:text-violet-300">
+                                            <PackageCheck class="h-3 w-3" />
+                                            Dikonfirmasi dari {item.konfirmasi_badge.barang_awal}{item.konfirmasi_badge.size_awal ? ` (${item.konfirmasi_badge.size_awal})` : ''}
+                                        </span>
+                                        <button
+                                            type="button"
+                                            onclick={() => openKonfirmasiDetail(item.konfirmasi_barang_id)}
+                                            class="inline-flex cursor-pointer items-center gap-1 rounded-md border border-violet-300 bg-white px-2 py-0.5 text-[10px] font-semibold text-violet-700 transition-colors hover:bg-violet-50 dark:border-violet-800 dark:bg-slate-900 dark:text-violet-300 dark:hover:bg-violet-950/60"
+                                        >
+                                            <Eye class="h-3 w-3" />
+                                            Detail Konfirmasi
+                                        </button>
+                                    </div>
+                                {/if}
                             </td>
                             <td class="px-4 py-3 whitespace-nowrap">
                                 <span class="inline-flex items-center rounded-md bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-[11px] font-bold text-slate-700 dark:text-slate-200">
@@ -647,4 +766,109 @@
             {/if}
         </div>
     {/if}
+
+    <!-- Modal Detail Konfirmasi Barang -->
+    <Modal
+        show={isKonfirmasiModalOpen}
+        title="Detail Konfirmasi Barang"
+        maxWidth="2xl"
+        onclose={() => (isKonfirmasiModalOpen = false)}
+    >
+        {#if selectedKonfirmasi}
+            <div class="space-y-4 text-xs">
+                <div class="rounded-xl border border-violet-200/80 bg-violet-50/60 p-3.5 dark:border-violet-900/60 dark:bg-violet-950/30">
+                    <div class="text-[11px] font-semibold uppercase tracking-wider text-violet-600 dark:text-violet-400">
+                        Barang Awal (Sebelum Konfirmasi)
+                    </div>
+                    <div class="mt-1 flex flex-wrap items-center justify-between gap-2">
+                        <div class="flex flex-wrap items-center gap-1.5">
+                            <span class="font-bold text-slate-900 dark:text-white">
+                                {selectedKonfirmasi.barang_awal}
+                            </span>
+                            {#if selectedKonfirmasi.size_awal}
+                                <span class="rounded-md bg-amber-100 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                                    Size: {selectedKonfirmasi.size_awal}
+                                </span>
+                            {/if}
+                        </div>
+                        <div class="font-bold text-slate-700 dark:text-slate-200">
+                            {selectedKonfirmasi.total_qty} pcs × {formatRupiah(selectedKonfirmasi.hpp_awal)} = {formatRupiah(selectedKonfirmasi.total_hpp_awal)}
+                        </div>
+                    </div>
+                </div>
+
+                <div class="overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800">
+                    <table class="w-full text-left text-xs text-slate-600 dark:text-slate-300">
+                        <thead class="border-b border-slate-200 bg-slate-50 font-semibold uppercase text-slate-500 dark:border-slate-800 dark:bg-slate-800/60 dark:text-slate-400">
+                            <tr>
+                                <th class="w-10 px-3 py-2.5 text-center">No</th>
+                                <th class="px-3 py-2.5">Barang Konfirmasi</th>
+                                <th class="px-3 py-2.5">Size</th>
+                                <th class="px-3 py-2.5 text-right">Qty</th>
+                                <th class="px-3 py-2.5 text-right">HPP /pcs</th>
+                                <th class="px-3 py-2.5 text-right">Subtotal HPP</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
+                            {#each selectedKonfirmasi.items as it, i (it.id)}
+                                <tr>
+                                    <td class="px-3 py-2.5 text-center text-slate-400">{i + 1}</td>
+                                    <td class="px-3 py-2.5 font-semibold text-slate-800 dark:text-slate-100">{it.barang_konfirmasi}</td>
+                                    <td class="px-3 py-2.5">
+                                        {#if it.size}
+                                            <span class="rounded-md bg-violet-100 px-2 py-0.5 text-[10px] font-bold uppercase text-violet-700 dark:bg-violet-950/60 dark:text-violet-300">
+                                                {it.size}
+                                            </span>
+                                        {:else}
+                                            -
+                                        {/if}
+                                    </td>
+                                    <td class="px-3 py-2.5 text-right font-bold">{it.qty} pcs</td>
+                                    <td class="px-3 py-2.5 text-right">{formatRupiah(it.hpp)}</td>
+                                    <td class="px-3 py-2.5 text-right font-bold text-slate-800 dark:text-slate-100">{formatRupiah(it.subtotal_hpp)}</td>
+                                </tr>
+                            {/each}
+                        </tbody>
+                    </table>
+                </div>
+
+                <div class="grid grid-cols-1 gap-2 rounded-xl border border-slate-200 bg-slate-50/80 p-3 sm:grid-cols-3 dark:border-slate-800 dark:bg-slate-950/50">
+                    <div>
+                        <div class="text-[10px] uppercase text-slate-400">HPP Sebelum</div>
+                        <div class="mt-0.5 font-bold text-slate-800 dark:text-slate-100">{formatRupiah(selectedKonfirmasi.total_hpp_awal)}</div>
+                    </div>
+                    <div>
+                        <div class="text-[10px] uppercase text-slate-400">HPP Sesudah</div>
+                        <div class="mt-0.5 font-bold text-slate-800 dark:text-slate-100">{formatRupiah(selectedKonfirmasi.total_hpp_konfirmasi)}</div>
+                    </div>
+                    <div class="sm:text-right">
+                        <div class="text-[10px] uppercase text-slate-400">Selisih Profit / Minus</div>
+                        <div
+                            class="mt-0.5 text-sm font-extrabold {selectedKonfirmasi.selisih_profit > 0
+                                ? 'text-emerald-600 dark:text-emerald-400'
+                                : selectedKonfirmasi.selisih_profit < 0
+                                  ? 'text-rose-600 dark:text-rose-400'
+                                  : 'text-slate-600'}"
+                        >
+                            {selectedKonfirmasi.selisih_profit > 0
+                                ? `+${formatRupiah(selectedKonfirmasi.selisih_profit)} (Profit Naik)`
+                                : selectedKonfirmasi.selisih_profit < 0
+                                  ? `${formatRupiah(selectedKonfirmasi.selisih_profit)} (Minus)`
+                                  : 'Rp 0 (Impas)'}
+                        </div>
+                    </div>
+                </div>
+
+                <div class="flex justify-end">
+                    <button
+                        type="button"
+                        onclick={() => (isKonfirmasiModalOpen = false)}
+                        class="cursor-pointer rounded-xl bg-slate-800 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-900 dark:bg-slate-700"
+                    >
+                        Tutup
+                    </button>
+                </div>
+            </div>
+        {/if}
+    </Modal>
 </AdminLayout>

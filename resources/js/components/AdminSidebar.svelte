@@ -19,6 +19,7 @@
         ArrowDownLeft,
         ArrowUpRight,
         ClipboardCheck,
+        PackageCheck,
         Activity,
         Grid,
         Store,
@@ -407,6 +408,22 @@
                         />
                         {#if !isCollapsed}
                             <span>Audit Stock Opname</span>
+                        {/if}
+                    </Link>
+
+                    <!-- Konfirmasi Barang -->
+                    <Link
+                        href="/superadmin/warehouse/konfirmasi-barang"
+                        class="flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-all
+                        {isActive('/superadmin/warehouse/konfirmasi-barang')
+                            ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20'
+                            : 'hover:bg-slate-800/80 hover:text-white'}"
+                    >
+                        <PackageCheck
+                            class="h-5 w-5 shrink-0 text-violet-400"
+                        />
+                        {#if !isCollapsed}
+                            <span>Konfirmasi Barang</span>
                         {/if}
                     </Link>
                 </div>

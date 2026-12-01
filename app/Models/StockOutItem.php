@@ -14,6 +14,7 @@ class StockOutItem extends Model
         'stock_out_id',
         'product_variant_id',
         'konveksi_id',
+        'konfirmasi_barang_id',
         'qty',
         'price',
         'selling_price',
@@ -40,5 +41,10 @@ class StockOutItem extends Model
     public function konveksi(): BelongsTo
     {
         return $this->belongsTo(Konveksi::class);
+    }
+
+    public function konfirmasiBarang(): BelongsTo
+    {
+        return $this->belongsTo(KonfirmasiBarang::class, 'konfirmasi_barang_id');
     }
 }

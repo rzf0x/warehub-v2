@@ -35,7 +35,7 @@ return Application::configure(basePath: dirname(__DIR__))
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->respond(function (Response $response, Throwable $exception, Request $request) {
-            if ($request->expectsJson() || $request->isJson() || $request->ajax() || $request->is('*/quick-adjust-stock*') || $request->is('*/process-orders*')) {
+            if ($request->expectsJson() || $request->isJson() || $request->ajax() || $request->is('*/quick-adjust-stock*') || $request->is('*/process-orders*') || $request->is('*/stock-out/save-*')) {
                 return $response;
             }
 

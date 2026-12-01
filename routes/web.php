@@ -21,6 +21,7 @@ use App\Http\Controllers\Superadmin\ProductController;
 use App\Http\Controllers\Superadmin\VariantTemplateController;
 use App\Http\Controllers\Superadmin\WarehouseController;
 
+use App\Http\Controllers\Superadmin\KonfirmasiBarangController;
 use App\Http\Controllers\Superadmin\StockController;
 use App\Http\Controllers\Superadmin\StockInController;
 use App\Http\Controllers\Superadmin\StockOpnameController;
@@ -111,6 +112,19 @@ Route::middleware(['auth'])->group(function () {
             // Stock Opname
             Route::get('stock-opname/{stockOpname}/pdf', [StockOpnameController::class, 'streamReport'])->name('stock-opname.pdf');
             Route::resource('stock-opname', StockOpnameController::class)->except(['edit', 'update', 'show']);
+
+            // Konfirmasi Barang
+            Route::get('konfirmasi-barang/seller-products', [KonfirmasiBarangController::class, 'getSellerProducts'])->name('konfirmasi-barang.seller-products');
+            Route::get('konfirmasi-barang/create', [KonfirmasiBarangController::class, 'create'])->name('konfirmasi-barang.create');
+            Route::get('konfirmasi-barang/{konfirmasiBarang}/items', [KonfirmasiBarangController::class, 'items'])->name('konfirmasi-barang.items');
+            Route::get('konfirmasi-barang/{konfirmasiBarang}/candidates', [KonfirmasiBarangController::class, 'candidates'])->name('konfirmasi-barang.candidates');
+            Route::post('konfirmasi-barang/{konfirmasiBarang}/apply', [KonfirmasiBarangController::class, 'apply'])->name('konfirmasi-barang.apply');
+            Route::post('konfirmasi-barang/{konfirmasiBarang}/rollback', [KonfirmasiBarangController::class, 'rollback'])->name('konfirmasi-barang.rollback');
+            Route::get('konfirmasi-barang/{konfirmasiBarang}/edit', [KonfirmasiBarangController::class, 'edit'])->name('konfirmasi-barang.edit');
+            Route::get('konfirmasi-barang', [KonfirmasiBarangController::class, 'index'])->name('konfirmasi-barang.index');
+            Route::post('konfirmasi-barang', [KonfirmasiBarangController::class, 'store'])->name('konfirmasi-barang.store');
+            Route::put('konfirmasi-barang/{konfirmasiBarang}', [KonfirmasiBarangController::class, 'update'])->name('konfirmasi-barang.update');
+            Route::delete('konfirmasi-barang/{konfirmasiBarang}', [KonfirmasiBarangController::class, 'destroy'])->name('konfirmasi-barang.destroy');
 
             // Realtime Stocks & Logs
             Route::get('stocks/print-sku', [StockController::class, 'printSku'])->name('stocks.print-sku');
