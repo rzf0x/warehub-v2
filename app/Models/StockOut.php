@@ -22,6 +22,7 @@ class StockOut extends Model
         'total_amount',
         'total_selling_price',
         'bruto',
+        'gmv_ads',
     ];
 
     protected function casts(): array
@@ -31,6 +32,7 @@ class StockOut extends Model
             'total_amount' => 'decimal:2',
             'total_selling_price' => 'decimal:2',
             'bruto' => 'decimal:2',
+            'gmv_ads' => 'decimal:2',
         ];
     }
 

@@ -515,4 +515,88 @@ class StockOutChunkedSaveTest extends TestCase
                 ->where('items', fn ($items) => collect($items)->pluck('sku')->all() === $expectedOrder)
             );
     }
+
+    public function test_staged_chunked_save_accepts_compact_lines_payload_format(): void
+    {
+        $fx = $this->seedBaseFixtures();
+
+        $token = $this->actingAs($fx['user'])->postJson(route('superadmin.warehouse.stock-out.save-init'), [
+            'warehouse_id' => $fx['warehouse']->id,
+            'store_id' => $fx['store']->id,
+            'period_id' => $fx['period']->id,
+            'date' => '2026-12-02',
+            'note' => 'Compact Payload Test',
+            'bruto' => 500000,
+            'gmv_ads' => 45000,
+            'total_selling_price' => 450000,
+        ])->assertOk()->json('token');
+
+        $this->actingAs($fx['user'])->postJson(route('superadmin.warehouse.stock-out.save-chunk'), [
+            'token' => $token,
+            'type' => 'items',
+            'lines' => [
+                "{$fx['varA']->id}|{$fx['konveksi']->id}|5|30000|60000",
+                "{$fx['bundleVar']->id}||2|65000|120000",
+            ],
+        ])->assertOk()->assertJson(['success' => true, 'received' => 2]);
+
+        $this->actingAs($fx['user'])->postJson(route('superadmin.warehouse.stock-out.save-chunk'), [
+            'token' => $token,
+            'type' => 'resis',
+            'lines' => [
+                "ORD-C1\tJX-C1\t200000",
+                "ORD-C2\tJX-C2\t250000",
+            ],
+        ])->assertOk()->assertJson(['success' => true, 'received' => 2]);
+
+        $commitRes = $this->actingAs($fx['user'])->postJson(route('superadmin.warehouse.stock-out.save-commit'), [
+            'token' => $token,
+        ])->assertOk()->assertJson(['success' => true]);
+
+        $stockOut = StockOut::with('items')->findOrFail($commitRes->json('stock_out_id'));
+        $this->assertCount(2, $stockOut->items);
+        $this->assertEquals(450000.0, (float) $stockOut->total_selling_price);
+        $this->assertEquals(45000.0, (float) $stockOut->gmv_ads);
+        $this->assertCount(2, json_decode((string) $stockOut->resi_summary, true));
+
+        // varA: 100 - 5 - (2*1) = 93, varB: 100 - (2*2) = 96
+        $this->assertSame(93, (int) Stock::where('warehouse_id', $fx['warehouse']->id)->where('product_variant_id', $fx['varA']->id)->value('qty'));
+        $this->assertSame(96, (int) Stock::where('warehouse_id', $fx['warehouse']->id)->where('product_variant_id', $fx['varB']->id)->value('qty'));
+    }
+
+    public function test_import_chunked_resolves_skus_with_two_stage_hydration(): void
+    {
+        $fx = $this->seedBaseFixtures();
+
+        $res = $this->actingAs($fx['user'])->postJson(route('superadmin.warehouse.stock-out.import-chunked'), [
+            'warehouse_id' => $fx['warehouse']->id,
+            'items' => [
+                [
+                    'Nomor Referensi SKU' => 'KP',
+                    'Nama Variasi' => 'Hitam, M',
+                    'Nama Produk' => 'Kaos Polos',
+                    'Jumlah' => 3,
+                    'Total Pembayaran' => 180000,
+                ],
+                [
+                    'Nomor Referensi SKU' => 'UNKNOWN-SKU-99',
+                    'Nama Variasi' => 'Biru, XL',
+                    'Nama Produk' => 'Produk Tidak Ada',
+                    'Jumlah' => 2,
+                    'Total Pembayaran' => 100000,
+                ],
+            ],
+        ])->assertOk()->assertJson(['success' => true]);
+
+        $matched = $res->json('matched_items');
+        $missing = $res->json('missing_skus');
+
+        $this->assertCount(1, $matched);
+        $this->assertSame($fx['varA']->id, $matched[0]['product_variant_id']);
+        $this->assertSame(3, $matched[0]['qty']);
+        $this->assertSame(100, $matched[0]['available_stock']);
+
+        $this->assertCount(1, $missing);
+        $this->assertSame('UNKNOWN-SKU-99', $missing[0]['sku']);
+    }
 }

@@ -145,6 +145,9 @@
     );
     let note = $state<string>(stockOut?.note ?? "");
     let bruto = $state<number>(stockOut?.bruto ? Number(stockOut.bruto) : 0);
+    let gmvAds = $state<number>(
+        (stockOut as any)?.gmv_ads ? Number((stockOut as any).gmv_ads) : 0,
+    );
 
     // Form Mode: 'manual' vs 'import'
     let inputMode = $state<"manual" | "import">("manual");
@@ -870,6 +873,13 @@
                     bruto = Number(parsedJson.bruto);
                     fileSuggestedBruto = Number(parsedJson.bruto);
                 }
+                const parsedGmvAds =
+                    parsedJson.total_gmv_ads_amount ??
+                    parsedJson.gmv_ads ??
+                    null;
+                if (parsedGmvAds !== null && parsedGmvAds !== undefined) {
+                    gmvAds = Number(parsedGmvAds) || 0;
+                }
                 const suggestedPencairan =
                     parsedJson.total_pembayaran_kalkulasi ??
                     parsedJson.matched_master_amount ??
@@ -1016,8 +1026,9 @@
             const accumulatedMatchedItems: FormItem[] = [];
             const missingMap = new Map<string, any>();
 
-            // Kirim dengan paralelisme terkontrol (maks 2 chunk bersamaan) agar sangat cepat & tetap aman dari WAF
-            const CONCURRENCY = 2;
+            // Kirim berurutan (CONCURRENCY = 1) + jeda singkat antar batch agar tidak memicu lonjakan Disk I/O (50 MB/s) di cPanel
+            const CONCURRENCY = 1;
+            const IMPORT_CHUNK_DELAY_MS = 60;
             let completedChunks = 0;
 
             async function processSingleChunk(c: number) {
@@ -1115,6 +1126,12 @@
                     batchPromises.push(processSingleChunk(j));
                 }
                 const results = await Promise.all(batchPromises);
+
+                if (i + CONCURRENCY < totalChunks) {
+                    await new Promise((resolve) =>
+                        setTimeout(resolve, IMPORT_CHUNK_DELAY_MS),
+                    );
+                }
 
                 // Akumulasi hasil dari batch ini
                 for (const r of results) {
@@ -1893,19 +1910,24 @@
         let activeToken: string | null = null;
 
         try {
-            const preparedItems = formItems.map((i) => ({
-                product_variant_id: i.product_variant_id,
-                konveksi_id: i.konveksi_id || null,
-                qty: Number(i.qty || 1),
-                price: Number(i.price || 0),
-                selling_price: Number(i.selling_price || 0),
-            }));
+            const preparedItemLines = formItems.map((i) => {
+                const variantId = Number(i.product_variant_id);
+                const konveksiId = i.konveksi_id ? Number(i.konveksi_id) : "";
+                const qty = Number(i.qty || 1);
+                const price = Number(i.price || 0);
+                const sellingPrice = Number(i.selling_price || 0);
+                return `${variantId}|${konveksiId}|${qty}|${price}|${sellingPrice}`;
+            });
 
-            const preparedResis = resiList.map((r) => ({
-                order_id: (r.order_id || "").trim(),
-                no_resi: (r.no_resi || "").trim(),
-                payment: Number(r.payment) || 0,
-            }));
+            const sanitizeTabField = (val: string) =>
+                val.replace(/[\t\r\n]+/g, " ").trim();
+
+            const preparedResiLines = resiList.map((r) => {
+                const orderId = sanitizeTabField(r.order_id || "");
+                const noResi = sanitizeTabField(r.no_resi || "");
+                const payment = Number(r.payment) || 0;
+                return `${orderId}\t${noResi}\t${payment}`;
+            });
 
             const fallbackResiSummary =
                 note || `Manual Out ${new Date().toISOString().split("T")[0]}`;
@@ -1921,6 +1943,7 @@
                     date: date,
                     note: note || null,
                     bruto: liveBruto,
+                    gmv_ads: Math.max(0, Number(gmvAds || 0)),
                     total_selling_price: liveTotalSelling,
                     fallback_resi_summary: fallbackResiSummary,
                 },
@@ -1931,18 +1954,20 @@
                 throw new Error("Token sesi penyimpanan tidak diterima.");
             }
 
-            // 2. Send items & resis in WAF/ModSecurity-safe small chunks
-            // OWASP CRS ModSecurity (rule 920380) membatasi total JSON arguments <= 255 per request:
-            // - 25 items × 5 fields = 127 args (< 255)
-            // - 50 resis × 3 fields = 152 args (< 255)
-            // Plus auto-halve retry jika WAF hosting memakai batas argumen lebih ketat.
-            const ITEM_CHUNK_SIZE = 25;
-            const RESI_CHUNK_SIZE = 50;
+            // 2. Send items & resis in compact single-string lines:
+            // OWASP CRS ModSecurity (rule 920380) membatasi total JSON arguments <= 255 per request.
+            // Dengan format compact string per baris (1 arg/baris, ~30-50 byte):
+            // - 150 item lines = 152 args (< 255) -> 6x lebih sedikit request & file I/O
+            // - 200 resi lines = 202 args (< 255) -> 4x lebih sedikit request & file I/O
+            // Plus jeda singkat 60ms & auto-halve retry jika WAF hosting memakai batas lebih ketat.
+            const ITEM_CHUNK_SIZE = 150;
+            const RESI_CHUNK_SIZE = 200;
+            const SAVE_CHUNK_DELAY_MS = 60;
             const totalItemChunks = Math.ceil(
-                preparedItems.length / ITEM_CHUNK_SIZE,
+                preparedItemLines.length / ITEM_CHUNK_SIZE,
             );
             const totalResiChunks = Math.ceil(
-                preparedResis.length / RESI_CHUNK_SIZE,
+                preparedResiLines.length / RESI_CHUNK_SIZE,
             );
             const totalChunks = Math.max(1, totalItemChunks + totalResiChunks);
             let doneChunks = 0;
@@ -1950,7 +1975,7 @@
             async function sendChunkAdaptive(
                 token: string,
                 type: "items" | "resis",
-                chunk: any[],
+                lines: string[],
             ): Promise<void> {
                 try {
                     await postJsonSafe(
@@ -1958,14 +1983,14 @@
                         {
                             token,
                             type,
-                            chunk,
+                            lines,
                         },
                     );
                 } catch (err: any) {
-                    if (err?.status === 403 && chunk.length > 5) {
-                        const mid = Math.ceil(chunk.length / 2);
-                        await sendChunkAdaptive(token, type, chunk.slice(0, mid));
-                        await sendChunkAdaptive(token, type, chunk.slice(mid));
+                    if (err?.status === 403 && lines.length > 5) {
+                        const mid = Math.ceil(lines.length / 2);
+                        await sendChunkAdaptive(token, type, lines.slice(0, mid));
+                        await sendChunkAdaptive(token, type, lines.slice(mid));
                         return;
                     }
                     throw err;
@@ -1974,26 +1999,38 @@
 
             saveStepLabel = "Tahap 2/3 • Mengirim Data Bertahap";
 
-            for (let i = 0; i < preparedItems.length; i += ITEM_CHUNK_SIZE) {
-                const chunk = preparedItems.slice(i, i + ITEM_CHUNK_SIZE);
-                saveStatusText = `Mengirim batch item (${Math.min(i + chunk.length, preparedItems.length)} / ${preparedItems.length} item)...`;
+            for (let i = 0; i < preparedItemLines.length; i += ITEM_CHUNK_SIZE) {
+                const chunk = preparedItemLines.slice(i, i + ITEM_CHUNK_SIZE);
+                saveStatusText = `Mengirim batch item (${Math.min(i + chunk.length, preparedItemLines.length)} / ${preparedItemLines.length} item)...`;
 
                 await sendChunkAdaptive(activeToken, "items", chunk);
 
                 saveSentItems += chunk.length;
                 doneChunks++;
                 saveProgress = 10 + Math.round((doneChunks / totalChunks) * 70);
+
+                if (doneChunks < totalChunks) {
+                    await new Promise((resolve) =>
+                        setTimeout(resolve, SAVE_CHUNK_DELAY_MS),
+                    );
+                }
             }
 
-            for (let i = 0; i < preparedResis.length; i += RESI_CHUNK_SIZE) {
-                const chunk = preparedResis.slice(i, i + RESI_CHUNK_SIZE);
-                saveStatusText = `Mengirim batch resi (${Math.min(i + chunk.length, preparedResis.length)} / ${preparedResis.length} resi)...`;
+            for (let i = 0; i < preparedResiLines.length; i += RESI_CHUNK_SIZE) {
+                const chunk = preparedResiLines.slice(i, i + RESI_CHUNK_SIZE);
+                saveStatusText = `Mengirim batch resi (${Math.min(i + chunk.length, preparedResiLines.length)} / ${preparedResiLines.length} resi)...`;
 
                 await sendChunkAdaptive(activeToken, "resis", chunk);
 
                 saveSentResis += chunk.length;
                 doneChunks++;
                 saveProgress = 10 + Math.round((doneChunks / totalChunks) * 70);
+
+                if (doneChunks < totalChunks) {
+                    await new Promise((resolve) =>
+                        setTimeout(resolve, SAVE_CHUNK_DELAY_MS),
+                    );
+                }
             }
 
             // 3. Atomic commit into database (single DB transaction)
@@ -2306,9 +2343,9 @@
                 </div>
             </div>
 
-            <!-- Tier 3: Total Bruto & Catatan -->
+            <!-- Tier 3: Total Bruto, Penggunaan GMV & Catatan -->
             <div
-                class="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-slate-100 dark:border-slate-800"
+                class="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 border-t border-slate-100 dark:border-slate-800"
             >
                 <!-- Total Bruto -->
                 <div class="space-y-1.5">
@@ -2324,6 +2361,24 @@
                         bind:value={bruto}
                         placeholder="Otomatis terisi dari JSON / item..."
                         class="w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-3.5 py-2.5 text-xs text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-rose-500 font-semibold"
+                    />
+                </div>
+
+                <!-- Penggunaan GMV / Ads -->
+                <div class="space-y-1.5">
+                    <label
+                        for="gmv-ads-input"
+                        class="text-xs font-bold text-slate-700 dark:text-slate-300"
+                    >
+                        Penggunaan GMV / Ads (Rp)
+                    </label>
+                    <input
+                        id="gmv-ads-input"
+                        type="number"
+                        min="0"
+                        bind:value={gmvAds}
+                        placeholder="Otomatis dari JSON cleaning / input manual..."
+                        class="w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-3.5 py-2.5 text-xs text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-amber-500 font-semibold"
                     />
                 </div>
 
@@ -3194,7 +3249,9 @@
                 >
                     {formatRupiah(liveBruto)}
                 </div>
-                <p class="text-[10px] text-slate-400">Omset Penjualan Kotor</p>
+                <p class="text-[10px] text-slate-400">
+                    GMV / Ads: <span class="font-bold text-amber-600 dark:text-amber-400">{formatRupiah(Number(gmvAds || 0))}</span>
+                </p>
             </div>
             <div
                 class="rounded-2xl bg-white dark:bg-slate-900 p-4 border border-slate-200 dark:border-slate-800 shadow-xs space-y-1"
@@ -4748,6 +4805,13 @@
                             >Bruto: <strong
                                 class="text-emerald-600 dark:text-emerald-400 font-black"
                                 >{formatRupiah(liveBruto)}</strong
+                            ></span
+                        >
+                        <span class="hidden md:inline">|</span>
+                        <span class="hidden md:inline"
+                            >GMV: <strong
+                                class="text-amber-600 dark:text-amber-400 font-black"
+                                >{formatRupiah(Number(gmvAds || 0))}</strong
                             ></span
                         >
                         <span class="hidden md:inline">|</span>

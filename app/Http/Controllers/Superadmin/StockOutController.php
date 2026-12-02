@@ -65,10 +65,14 @@ class StockOutController extends Controller
 
         $stockOutCols = $this->getTableColumns('stock_outs');
         $hasTotalAmount = isset($stockOutCols['total_amount']);
+        $hasGmvAds = isset($stockOutCols['gmv_ads']);
 
         $selectCols = ['id', 'warehouse_id', 'user_id', 'store_id', 'period_id', 'date', 'note', 'total_selling_price', 'bruto'];
         if ($hasTotalAmount) {
             $selectCols[] = 'total_amount';
+        }
+        if ($hasGmvAds) {
+            $selectCols[] = 'gmv_ads';
         }
 
         $baseQuery = StockOut::query()
@@ -89,7 +93,7 @@ class StockOutController extends Controller
             ->with([
                 'warehouse:id,name',
                 'user:id,name',
-                'store:id,store_name,seller_id',
+                'store:id,store_name,marketplace,seller_id',
                 'store.seller:id,seller_name',
                 'period:id,name',
             ])
@@ -134,6 +138,7 @@ class StockOutController extends Controller
         $totalQty = 0;
         $totalHpp = 0.0;
         $totalBruto = 0.0;
+        $totalGmvAds = 0.0;
         $penjualanBersih = 0.0;
 
         foreach ($stockOuts as $so) {
@@ -142,6 +147,8 @@ class StockOutController extends Controller
                 ? (float) $so->total_amount
                 : (float) ($computedHppMap[$so->id] ?? 0);
             $so->total_amount = $rowHpp;
+            $rowGmvAds = $hasGmvAds ? (float) ($so->gmv_ads ?? 0) : 0.0;
+            $so->gmv_ads = $rowGmvAds;
             $so->detail_key = StockOut::encodeRouteKey((int) $so->id);
             $konfMeta = $appliedKonfirmasiMap[$so->id] ?? null;
             $so->applied_konfirmasi_count = $konfMeta ? (int) $konfMeta->count_applied : 0;
@@ -153,6 +160,7 @@ class StockOutController extends Controller
             $totalQty += $rowQty;
             $totalHpp += $rowHpp;
             $totalBruto += $rowBruto;
+            $totalGmvAds += $rowGmvAds;
             $penjualanBersih += $rowBersih;
         }
 
@@ -172,6 +180,7 @@ class StockOutController extends Controller
                 'total_qty' => (int) $totalQty,
                 'total_hpp' => (float) $totalHpp,
                 'total_bruto' => (float) $totalBruto,
+                'total_gmv_ads' => (float) $totalGmvAds,
                 'penjualan_bersih' => (float) $penjualanBersih,
                 'estimasi_keuntungan' => (float) $estimasiKeuntungan,
             ],
@@ -612,6 +621,7 @@ class StockOutController extends Controller
             'date' => ['required', 'date'],
             'note' => ['nullable', 'string'],
             'bruto' => ['nullable', 'numeric'],
+            'gmv_ads' => ['nullable', 'numeric'],
             'total_selling_price' => ['nullable', 'numeric'],
             'items' => ['required', 'array', 'min:1'],
             'items.*.product_variant_id' => ['required', 'integer'],
@@ -632,6 +642,7 @@ class StockOutController extends Controller
                 'date' => $validated['date'],
                 'note' => $validated['note'] ?? null,
                 'bruto' => $validated['bruto'] ?? null,
+                'gmv_ads' => isset($validated['gmv_ads']) ? (float) $validated['gmv_ads'] : 0.0,
                 'total_selling_price' => $request->filled('total_selling_price') ? (float) $request->input('total_selling_price') : null,
             ],
             items: $validated['items'],
@@ -653,6 +664,7 @@ class StockOutController extends Controller
             'date' => ['required', 'date'],
             'note' => ['nullable', 'string'],
             'bruto' => ['nullable', 'numeric'],
+            'gmv_ads' => ['nullable', 'numeric'],
             'total_selling_price' => ['nullable', 'numeric'],
             'items' => ['required', 'array', 'min:1'],
             'items.*.product_variant_id' => ['required', 'integer'],
@@ -673,6 +685,7 @@ class StockOutController extends Controller
                 'date' => $validated['date'],
                 'note' => $validated['note'] ?? null,
                 'bruto' => $validated['bruto'] ?? null,
+                'gmv_ads' => isset($validated['gmv_ads']) ? (float) $validated['gmv_ads'] : 0.0,
                 'total_selling_price' => $request->filled('total_selling_price') ? (float) $request->input('total_selling_price') : null,
             ],
             items: $validated['items'],
@@ -693,6 +706,7 @@ class StockOutController extends Controller
             'date' => ['required', 'date'],
             'note' => ['nullable', 'string'],
             'bruto' => ['nullable', 'numeric'],
+            'gmv_ads' => ['nullable', 'numeric'],
             'total_selling_price' => ['nullable', 'numeric'],
             'fallback_resi_summary' => ['nullable', 'string', 'max:1000'],
         ]);
@@ -712,6 +726,7 @@ class StockOutController extends Controller
             'date' => $validated['date'],
             'note' => $validated['note'] ?? null,
             'bruto' => $validated['bruto'] ?? null,
+            'gmv_ads' => isset($validated['gmv_ads']) ? (float) $validated['gmv_ads'] : 0.0,
             'total_selling_price' => $request->filled('total_selling_price') ? (float) $request->input('total_selling_price') : null,
             'fallback_resi_summary' => $validated['fallback_resi_summary'] ?? null,
             'created_at' => now()->timestamp,
@@ -730,7 +745,8 @@ class StockOutController extends Controller
         $validated = $request->validate([
             'token' => ['required', 'uuid'],
             'type' => ['required', 'in:items,resis'],
-            'chunk' => ['required', 'array', 'min:1'],
+            'chunk' => ['required_without:lines', 'array', 'min:1'],
+            'lines' => ['required_without:chunk', 'array', 'min:1'],
         ]);
 
         $token = $validated['token'];
@@ -748,11 +764,23 @@ class StockOutController extends Controller
         $filePath = $dir . DIRECTORY_SEPARATOR . ($type === 'items' ? 'items.jsonl' : 'resis.jsonl');
 
         $lines = [];
-        foreach ($validated['chunk'] as $row) {
-            if (!is_array($row)) {
-                continue;
+        if (!empty($validated['lines']) && is_array($validated['lines'])) {
+            foreach ($validated['lines'] as $rawLine) {
+                if (!is_string($rawLine) || $rawLine === '') {
+                    continue;
+                }
+                $decodedRow = $this->decodeCompactChunkLine($type, $rawLine);
+                if ($decodedRow !== null) {
+                    $lines[] = json_encode($decodedRow, JSON_UNESCAPED_UNICODE);
+                }
             }
-            $lines[] = json_encode($row, JSON_UNESCAPED_UNICODE);
+        } else {
+            foreach ($validated['chunk'] as $row) {
+                if (!is_array($row)) {
+                    continue;
+                }
+                $lines[] = json_encode($row, JSON_UNESCAPED_UNICODE);
+            }
         }
 
         if (!empty($lines)) {
@@ -763,6 +791,40 @@ class StockOutController extends Controller
             'success' => true,
             'received' => count($lines),
         ]);
+    }
+
+    /**
+     * Decode a compact single-string chunk row back into associative array:
+     * - items: "product_variant_id|konveksi_id|qty|price|selling_price"
+     * - resis: "order_id\tno_resi\tpayment"
+     */
+    private function decodeCompactChunkLine(string $type, string $rawLine): ?array
+    {
+        if ($type === 'items') {
+            $parts = explode('|', $rawLine);
+            if (count($parts) < 5) {
+                return null;
+            }
+
+            return [
+                'product_variant_id' => (int) $parts[0],
+                'konveksi_id' => $parts[1] !== '' ? (int) $parts[1] : null,
+                'qty' => (int) $parts[2],
+                'price' => (float) $parts[3],
+                'selling_price' => (float) $parts[4],
+            ];
+        }
+
+        $parts = explode("\t", $rawLine);
+        if (count($parts) < 3) {
+            return null;
+        }
+
+        return [
+            'order_id' => trim($parts[0]),
+            'no_resi' => trim($parts[1]),
+            'payment' => is_numeric($parts[2]) ? (float) $parts[2] : 0.0,
+        ];
     }
 
     public function commitChunkedSave(Request $request)
@@ -843,6 +905,7 @@ class StockOutController extends Controller
                 'date' => $meta['date'],
                 'note' => $meta['note'] ?? null,
                 'bruto' => $meta['bruto'] ?? null,
+                'gmv_ads' => $meta['gmv_ads'] ?? 0.0,
                 'total_selling_price' => $meta['total_selling_price'] ?? null,
             ],
             items: $normalizedItems,
@@ -1138,6 +1201,9 @@ class StockOutController extends Controller
             if (isset($stockOutColumns['total_amount'])) {
                 $stockOutPayload['total_amount'] = $totalHpp;
             }
+            if (isset($stockOutColumns['gmv_ads'])) {
+                $stockOutPayload['gmv_ads'] = max(0.0, (float) ($header['gmv_ads'] ?? 0));
+            }
 
             if ($existingStockOut) {
                 $existingStockOut->update($stockOutPayload);
@@ -1415,30 +1481,26 @@ class StockOutController extends Controller
             ], 422);
         }
 
-        $variants = ProductVariant::with([
-            'product:id,seller_id,product_name,product_type,sku',
-            'product.seller:id,seller_name',
-            'stocks' => function ($q) use ($warehouseId) {
-                if ($warehouseId) $q->where('warehouse_id', $warehouseId);
-            },
-            'bundleAsBundle.componentVariant:id,product_id,sku,size,color,price',
-            'bundleAsBundle.componentVariant.stocks' => function ($q) use ($warehouseId) {
-                if ($warehouseId) $q->where('warehouse_id', $warehouseId);
-            },
-            'bundleAsBundle.componentVariant.product:id,product_name'
-        ])->select('id', 'product_id', 'sku', 'size', 'color', 'price')->get();
+        // Tahap 1: Ambil indeks SKU ringan (hanya 3 kolom, tanpa Eloquent hydration / eager-load)
+        // agar setiap chunk import tidak memuat ribuan relasi produk, stok, & bundle ke memori.
+        $variantIndexRows = DB::table('product_variants')
+            ->select('id', 'sku', 'size')
+            ->get();
 
         $skuMap = [];
         $sizeGroups = [];
-        foreach ($variants as $v) {
-            $skuClean = strtoupper(trim($v->sku));
+        foreach ($variantIndexRows as $v) {
+            $skuClean = strtoupper(trim((string) $v->sku));
+            if ($skuClean === '') {
+                continue;
+            }
             $skuMap[$skuClean] = $v;
             $noSpaceSku = str_replace(' ', '', $skuClean);
             if (!isset($skuMap[$noSpaceSku])) {
                 $skuMap[$noSpaceSku] = $v;
             }
 
-            $vSize = strtoupper(trim((string)$v->size));
+            $vSize = strtoupper(trim((string) $v->size));
             $canonicalSize = match ($vSize) {
                 'XXL' => '2XL',
                 'XXXL' => '3XL',
@@ -1458,14 +1520,7 @@ class StockOutController extends Controller
                 }
             }
         }
-
-        $stockInfoCache = [];
-        $getCachedStockInfo = function ($v) use ($warehouseId, &$stockInfoCache) {
-            if (!isset($stockInfoCache[$v->id])) {
-                $stockInfoCache[$v->id] = $this->getVariantStockInfo($v, $warehouseId);
-            }
-            return $stockInfoCache[$v->id];
-        };
+        unset($variantIndexRows);
 
         $resolveCache = [];
         $resolveCached = function (string $testSku, string $varText, string $fullSkuText) use (&$resolveCache, $skuMap, $sizeGroups) {
@@ -1476,7 +1531,8 @@ class StockOutController extends Controller
             return $resolveCache[$cacheKey];
         };
 
-        $matchedItems = [];
+        $pendingMatches = [];
+        $matchedVariantIds = [];
         $missingSkus = [];
         $resisSet = [];
 
@@ -1530,7 +1586,7 @@ class StockOutController extends Controller
 
                 $partsCount = max(1, count($parts));
                 $totalLinePcs = max(1, $qty * $partsCount);
-                $unitSelling = $paymentAmt > 0 ? (float)round($paymentAmt / $totalLinePcs, 2) : 0;
+                $unitSelling = $paymentAmt > 0 ? (float)round($paymentAmt / $totalLinePcs, 2) : 0.0;
 
                 foreach ($parts as $idx => $part) {
                     $testPart = $part;
@@ -1548,21 +1604,11 @@ class StockOutController extends Controller
                     }
 
                     if ($partV) {
-                        $stockInfo = $getCachedStockInfo($partV);
                         $subMatched[] = [
-                            'product_variant_id' => $partV->id,
-                            'sku' => $partV->sku,
-                            'product_name' => $partV->product->product_name ?? $productName,
-                            'seller_id' => $partV->product->seller_id ?? null,
-                            'seller_name' => $partV->product->seller->seller_name ?? 'Mitra',
-                            'size' => $partV->size,
-                            'color' => $partV->color,
+                            'variant_id' => (int) $partV->id,
+                            'fallback_product_name' => $productName,
                             'qty' => $qty,
-                            'price' => (float)$partV->price,
-                            'selling_price' => $unitSelling > 0 ? $unitSelling : (float)($partV->price ?? 0),
-                            'available_stock' => $stockInfo['available_stock'],
-                            'is_bundle' => $stockInfo['is_bundle'],
-                            'bundle_components' => $stockInfo['bundle_components'],
+                            'unit_selling' => $unitSelling,
                         ];
                     } else {
                         $hasMissing = true;
@@ -1571,7 +1617,8 @@ class StockOutController extends Controller
 
                 if (!$hasMissing && count($subMatched) === count($parts)) {
                     foreach ($subMatched as $sm) {
-                        $matchedItems[] = $sm;
+                        $matchedVariantIds[$sm['variant_id']] = true;
+                        $pendingMatches[] = $sm;
                     }
                     continue;
                 } else {
@@ -1583,28 +1630,76 @@ class StockOutController extends Controller
             // 2. Direct resolve on single raw SKU
             $directV = $resolveCached($rawSku, $variantName, $rawSku);
             if ($directV) {
-                $stockInfo = $getCachedStockInfo($directV);
-                $unitSelling = $paymentAmt > 0 ? (float)round($paymentAmt / max(1, $qty), 2) : (float)($directV->price ?? 0);
-                $matchedItems[] = [
-                    'product_variant_id' => $directV->id,
-                    'sku' => $directV->sku,
-                    'product_name' => $directV->product->product_name ?? $productName,
-                    'seller_id' => $directV->product->seller_id ?? null,
-                    'seller_name' => $directV->product->seller->seller_name ?? 'Mitra',
-                    'size' => $directV->size,
-                    'color' => $directV->color,
+                $unitSelling = $paymentAmt > 0 ? (float)round($paymentAmt / max(1, $qty), 2) : 0.0;
+                $vId = (int) $directV->id;
+                $matchedVariantIds[$vId] = true;
+                $pendingMatches[] = [
+                    'variant_id' => $vId,
+                    'fallback_product_name' => $productName,
                     'qty' => $qty,
-                    'price' => (float)$directV->price,
-                    'selling_price' => $unitSelling,
-                    'available_stock' => $stockInfo['available_stock'],
-                    'is_bundle' => $stockInfo['is_bundle'],
-                    'bundle_components' => $stockInfo['bundle_components'],
+                    'unit_selling' => $unitSelling,
                 ];
                 continue;
             }
 
             // 3. Fallback missing SKU recording
             $this->recordMissingSku($missingSkus, $rawSku, $productName, $variantName, $qty, null, $paymentAmt, $orderId);
+        }
+
+        // Tahap 2: Hydrate HANYA varian yang benar-benar cocok di chunk ini (hemat query, RAM, & I/O)
+        $matchedItems = [];
+        if (!empty($pendingMatches)) {
+            $hydratedVariants = ProductVariant::with([
+                'product:id,seller_id,product_name,product_type,sku',
+                'product.seller:id,seller_name',
+                'stocks' => function ($q) use ($warehouseId) {
+                    if ($warehouseId) {
+                        $q->where('warehouse_id', $warehouseId);
+                    }
+                },
+                'bundleAsBundle.componentVariant:id,product_id,sku,size,color,price',
+                'bundleAsBundle.componentVariant.stocks' => function ($q) use ($warehouseId) {
+                    if ($warehouseId) {
+                        $q->where('warehouse_id', $warehouseId);
+                    }
+                },
+                'bundleAsBundle.componentVariant.product:id,product_name',
+            ])
+                ->whereIn('id', array_keys($matchedVariantIds))
+                ->select('id', 'product_id', 'sku', 'size', 'color', 'price')
+                ->get()
+                ->keyBy('id');
+
+            $stockInfoCache = [];
+            $getCachedStockInfo = function ($v) use ($warehouseId, &$stockInfoCache) {
+                if (!isset($stockInfoCache[$v->id])) {
+                    $stockInfoCache[$v->id] = $this->getVariantStockInfo($v, $warehouseId);
+                }
+                return $stockInfoCache[$v->id];
+            };
+
+            foreach ($pendingMatches as $pm) {
+                $v = $hydratedVariants->get($pm['variant_id']);
+                if (!$v) {
+                    continue;
+                }
+                $stockInfo = $getCachedStockInfo($v);
+                $matchedItems[] = [
+                    'product_variant_id' => $v->id,
+                    'sku' => $v->sku,
+                    'product_name' => $v->product->product_name ?? $pm['fallback_product_name'],
+                    'seller_id' => $v->product->seller_id ?? null,
+                    'seller_name' => $v->product->seller->seller_name ?? 'Mitra',
+                    'size' => $v->size,
+                    'color' => $v->color,
+                    'qty' => $pm['qty'],
+                    'price' => (float) $v->price,
+                    'selling_price' => $pm['unit_selling'] > 0 ? $pm['unit_selling'] : (float) ($v->price ?? 0),
+                    'available_stock' => $stockInfo['available_stock'],
+                    'is_bundle' => $stockInfo['is_bundle'],
+                    'bundle_components' => $stockInfo['bundle_components'],
+                ];
+            }
         }
 
         $totalMissingAmount = 0;

@@ -30,11 +30,17 @@
         total_amount?: number;
         total_selling_price: number;
         bruto?: number;
+        gmv_ads?: number;
         items_sum_qty?: number;
         applied_konfirmasi_count?: number;
         applied_selisih_profit?: number;
         warehouse?: { id: number; name: string };
-        store?: { id: number; store_name: string; seller?: { id: number; seller_name?: string; name?: string } };
+        store?: {
+            id: number;
+            store_name: string;
+            marketplace?: string | null;
+            seller?: { id: number; seller_name?: string; name?: string };
+        };
         period?: { id: number; name: string };
         user?: { id: number; name: string };
         items?: Item[];
@@ -46,7 +52,7 @@
         stores = [],
         periods = [],
         users = [],
-        metrics = { total_qty: 0, total_hpp: 0, total_bruto: 0, penjualan_bersih: 0, estimasi_keuntungan: 0 },
+        metrics = { total_qty: 0, total_hpp: 0, total_bruto: 0, total_gmv_ads: 0, penjualan_bersih: 0, estimasi_keuntungan: 0 },
         filters = { search: '', warehouse_id: '', store_id: '', period_id: '', user_id: '' },
     }: {
         stockOuts: StockOutRecord[];
@@ -58,6 +64,7 @@
             total_qty: number;
             total_hpp: number;
             total_bruto: number;
+            total_gmv_ads?: number;
             penjualan_bersih: number;
             estimasi_keuntungan: number;
         };
@@ -138,6 +145,50 @@
     function getItemTotalBruto(rec: StockOutRecord) {
         if (rec.bruto && Number(rec.bruto) > 0) return Number(rec.bruto);
         return Number(rec.total_selling_price || 0);
+    }
+
+    function getItemGmvAds(rec: StockOutRecord) {
+        return Number(rec.gmv_ads || 0);
+    }
+
+    function getMarketplaceInfo(rec: StockOutRecord) {
+        const raw = String(rec.store?.marketplace ?? '').trim();
+        const key = raw.toLowerCase();
+        const storeName = rec.store?.store_name || '-';
+
+        if (key.includes('shopee')) {
+            return {
+                label: 'Shopee',
+                badgeClass: 'bg-orange-100 text-orange-700 border-orange-200 dark:bg-orange-950/60 dark:text-orange-300 dark:border-orange-900/60',
+                storeName,
+            };
+        }
+        if (key.includes('tiktok')) {
+            return {
+                label: 'TikTok Shop',
+                badgeClass: 'bg-slate-900 text-white border-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:border-slate-200',
+                storeName,
+            };
+        }
+        if (key.includes('tokopedia')) {
+            return {
+                label: 'Tokopedia',
+                badgeClass: 'bg-emerald-100 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-900/60',
+                storeName,
+            };
+        }
+        if (key.includes('lazada')) {
+            return {
+                label: 'Lazada',
+                badgeClass: 'bg-indigo-100 text-indigo-700 border-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-900/60',
+                storeName,
+            };
+        }
+        return {
+            label: raw ? raw.toUpperCase() : 'Offline / Lainnya',
+            badgeClass: 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700',
+            storeName,
+        };
     }
 
     function getItemPenjualanBersih(rec: StockOutRecord) {
@@ -254,7 +305,9 @@
             <div class="text-xl font-extrabold text-cyan-600 dark:text-cyan-400 truncate">
                 {formatRupiah(metrics.total_bruto)}
             </div>
-            <div class="text-[11px] text-slate-400">Total nilai omset kotor</div>
+            <div class="text-[11px] text-slate-400">
+                GMV / Ads: <span class="font-semibold text-amber-600 dark:text-amber-400">{formatRupiah(metrics.total_gmv_ads ?? 0)}</span>
+            </div>
         </div>
 
         <!-- 4. Penjualan Bersih -->
@@ -366,13 +419,13 @@
             <table class="w-full text-left text-xs text-slate-600 dark:text-slate-400">
                 <thead class="bg-slate-50 dark:bg-slate-800/50 uppercase font-semibold text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
                     <tr>
-                        <th class="px-4 py-3.5">Tanggal</th>
-                        <th class="px-4 py-3.5">Periode</th>
                         <th class="px-4 py-3.5">Admin</th>
                         <th class="px-4 py-3.5">Seller</th>
+                        <th class="px-4 py-3.5">Marketplace</th>
                         <th class="px-4 py-3.5">QTY Keluar</th>
                         <th class="px-4 py-3.5">HPP (Modal)</th>
                         <th class="px-4 py-3.5">Bruto</th>
+                        <th class="px-4 py-3.5">Penggunaan GMV</th>
                         <th class="px-4 py-3.5">Penghasilan Bersih</th>
                         <th class="px-4 py-3.5">Est. Untung</th>
                         <th class="px-4 py-3.5 text-right">Aksi</th>
@@ -383,19 +436,16 @@
                         {@const rowQty = getItemTotalQty(item)}
                         {@const rowHpp = getItemTotalHpp(item)}
                         {@const rowBruto = getItemTotalBruto(item)}
+                        {@const rowGmvAds = getItemGmvAds(item)}
+                        {@const rowGmvPct = rowBruto > 0 && rowGmvAds > 0 ? ((rowGmvAds / rowBruto) * 100).toFixed(1) : null}
                         {@const rowBersih = getItemPenjualanBersih(item)}
                         {@const rowUntung = rowBersih - rowHpp}
+                        {@const mpInfo = getMarketplaceInfo(item)}
                         <tr class="hover:bg-slate-50/50 dark:hover:bg-slate-800/30 transition-colors">
-                            <!-- 1. Tanggal -->
-                            <td class="px-4 py-3.5 font-medium text-slate-800 dark:text-slate-200 text-xs whitespace-nowrap">{formatDate(item.date)}</td>
+                            <!-- 1. Admin -->
+                            <td class="px-4 py-3.5 text-xs text-slate-600 dark:text-slate-300 font-medium whitespace-nowrap">{item.user?.name ?? '-'}</td>
                             
-                            <!-- 2. Periode -->
-                            <td class="px-4 py-3.5 text-xs text-indigo-600 dark:text-indigo-400 font-semibold">{item.period?.name ?? '-'}</td>
-                            
-                            <!-- 3. Admin -->
-                            <td class="px-4 py-3.5 text-xs text-slate-600 dark:text-slate-300 font-medium">{item.user?.name ?? '-'}</td>
-                            
-                            <!-- 4. Seller -->
+                            <!-- 2. Seller -->
                             <td class="px-4 py-3.5 text-xs font-semibold text-slate-800 dark:text-slate-200">
                                 <div>{getSellerName(item)}</div>
                                 {#if (item.applied_konfirmasi_count ?? 0) > 0}
@@ -408,21 +458,43 @@
                                     </div>
                                 {/if}
                             </td>
+
+                            <!-- 3. Marketplace -->
+                            <td class="px-4 py-3.5 text-xs whitespace-nowrap">
+                                <span class={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${mpInfo.badgeClass}`}>
+                                    {mpInfo.label}
+                                </span>
+                                {#if mpInfo.storeName && mpInfo.storeName !== '-'}
+                                    <div class="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-[160px]" title={mpInfo.storeName}>
+                                        {mpInfo.storeName}
+                                    </div>
+                                {/if}
+                            </td>
                             
-                            <!-- 5. QTY Keluar -->
-                            <td class="px-4 py-3.5 text-xs font-extrabold text-rose-600 dark:text-rose-400">-{rowQty.toLocaleString('id-ID')} pcs</td>
+                            <!-- 4. QTY Keluar -->
+                            <td class="px-4 py-3.5 text-xs font-extrabold text-rose-600 dark:text-rose-400 whitespace-nowrap">-{rowQty.toLocaleString('id-ID')} pcs</td>
                             
-                            <!-- 6. HPP (Modal) -->
-                            <td class="px-4 py-3.5 text-xs font-semibold text-slate-700 dark:text-slate-300">{formatRupiah(rowHpp)}</td>
+                            <!-- 5. HPP (Modal) -->
+                            <td class="px-4 py-3.5 text-xs font-semibold text-slate-700 dark:text-slate-300 whitespace-nowrap">{formatRupiah(rowHpp)}</td>
                             
-                            <!-- 7. Bruto -->
-                            <td class="px-4 py-3.5 text-xs font-semibold text-cyan-600 dark:text-cyan-400">{formatRupiah(rowBruto)}</td>
+                            <!-- 6. Bruto -->
+                            <td class="px-4 py-3.5 text-xs font-semibold text-cyan-600 dark:text-cyan-400 whitespace-nowrap">{formatRupiah(rowBruto)}</td>
+
+                            <!-- 7. Penggunaan GMV -->
+                            <td class="px-4 py-3.5 text-xs whitespace-nowrap">
+                                <div class="font-semibold {rowGmvAds > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-slate-400 dark:text-slate-500'}">
+                                    {formatRupiah(rowGmvAds)}
+                                </div>
+                                {#if rowGmvPct}
+                                    <div class="text-[10px] text-slate-400">{rowGmvPct}% dari Bruto</div>
+                                {/if}
+                            </td>
                             
                             <!-- 8. Penghasilan Bersih -->
-                            <td class="px-4 py-3.5 text-xs font-bold text-emerald-600 dark:text-emerald-400">{formatRupiah(rowBersih)}</td>
+                            <td class="px-4 py-3.5 text-xs font-bold text-emerald-600 dark:text-emerald-400 whitespace-nowrap">{formatRupiah(rowBersih)}</td>
                             
                             <!-- 9. Est. Untung -->
-                            <td class="px-4 py-3.5 text-xs font-bold text-violet-600 dark:text-violet-400">{formatRupiah(rowUntung)}</td>
+                            <td class="px-4 py-3.5 text-xs font-bold text-violet-600 dark:text-violet-400 whitespace-nowrap">{formatRupiah(rowUntung)}</td>
                             
                             <!-- 10. Aksi -->
                             <td class="px-4 py-3.5 text-right space-x-1 whitespace-nowrap">
