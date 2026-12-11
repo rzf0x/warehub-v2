@@ -112,6 +112,7 @@ class StockController extends Controller
 
         $sellers = DB::table('sellers as s')
             ->leftJoin('brands as b', 'b.id', '=', 's.brand_id')
+            ->when(Seller::hasIsActiveColumn(), fn ($q) => $q->where('s.is_active', true))
             ->select('s.id', 's.seller_name', 's.phone', 'b.name as brand_name')
             ->orderBy('s.seller_name')
             ->get()
@@ -562,7 +563,8 @@ class StockController extends Controller
 
     public function reconciliation(Request $request, SellerStockReconciliationService $service)
     {
-        $sellers = Seller::select('id', 'seller_name', 'phone')
+        $sellers = Seller::active()
+            ->select('id', 'seller_name', 'phone')
             ->orderBy('seller_name')
             ->get();
         $warehouses = Warehouse::select('id', 'name')

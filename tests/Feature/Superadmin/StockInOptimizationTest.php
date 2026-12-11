@@ -234,4 +234,70 @@ class StockInOptimizationTest extends TestCase
         $this->assertSame(0, (int) Stock::where('warehouse_id', $fx['warehouse']->id)->where('product_variant_id', $fx['variants']['M']->id)->value('qty'));
         $this->assertSame(0, (int) Stock::where('warehouse_id', $fx['warehouse']->id)->where('product_variant_id', $fx['variants']['XL']->id)->value('qty'));
     }
+
+    public function test_create_defaults_to_active_period_even_when_newer_inactive_period_exists(): void
+    {
+        $fx = $this->seedFixtures();
+
+        // Create a newer period (higher ID) that is NOT active/public
+        Period::create([
+            'name' => 'Periode Draft Des',
+            'start_date' => '2026-12-01',
+            'end_date' => '2026-12-31',
+            'is_public' => false,
+        ]);
+
+        // Create konveksis where another name sorts alphabetically before AA GYM
+        Konveksi::create(['name' => 'A Parlan']);
+        $aaGym = Konveksi::create(['name' => 'AA GYM']);
+
+        $this->actingAs($fx['user'])
+            ->get(route('superadmin.warehouse.stock-in.create'))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->component('Superadmin/Warehouse/StockIn/Form')
+                ->where('defaultPeriodId', $fx['activePeriod']->id)
+                ->where('defaultKonveksiId', $aaGym->id)
+                ->has('periods', 3)
+            );
+    }
+
+    public function test_edit_and_seller_products_endpoints_return_expected_payloads(): void
+    {
+        $fx = $this->seedFixtures();
+        $aaGym = Konveksi::create(['name' => 'AA GYM']);
+
+        $stockIn = StockIn::create([
+            'warehouse_id' => $fx['warehouse']->id,
+            'user_id' => $fx['user']->id,
+            'period_id' => $fx['activePeriod']->id,
+            'invoice_number' => 'WHB/IN/20261126/8888',
+            'date' => '2026-11-26',
+            'note' => 'Edit test',
+        ]);
+        StockInItem::create([
+            'stock_in_id' => $stockIn->id,
+            'product_variant_id' => $fx['variants']['L']->id,
+            'konveksi_id' => $aaGym->id,
+            'qty' => 7,
+            'price' => 30000,
+        ]);
+
+        $this->actingAs($fx['user'])
+            ->get(route('superadmin.warehouse.stock-in.edit', $stockIn->id))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->component('Superadmin/Warehouse/StockIn/Form')
+                ->where('stockIn.id', $stockIn->id)
+                ->where('defaultKonveksiId', $aaGym->id)
+                ->has('stockIn.items', 1)
+                ->where('stockIn.items.0.product_variant_id', $fx['variants']['L']->id)
+            );
+
+        $this->actingAs($fx['user'])
+            ->getJson(route('superadmin.warehouse.stock-in.seller-products', ['seller_id' => $fx['seller']->id]))
+            ->assertOk()
+            ->assertJsonCount(1)
+            ->assertJsonPath('0.id', $fx['product']->id);
+    }
 }

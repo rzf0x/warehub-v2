@@ -15,7 +15,8 @@ class ProductBySellerController extends Controller
         $sellerId = $request->input('seller_id');
         $search = $request->input('search');
 
-        $sellers = Seller::withCount('products')
+        $sellers = Seller::active()
+            ->withCount('products')
             ->with('brand')
             ->get()
             ->map(function ($s) {

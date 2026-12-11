@@ -35,6 +35,7 @@
         FileCheck,
         Video,
         TrendingUp,
+        Landmark,
     } from "@lucide/svelte";
 
     let { isCollapsed = false }: { isCollapsed?: boolean } = $props();
@@ -151,6 +152,20 @@
                         <KeyRound class="h-5 w-5 shrink-0 text-amber-400" />
                         {#if !isCollapsed}
                             <span>Permissions</span>
+                        {/if}
+                    </Link>
+
+                    <!-- Data Seller -->
+                    <Link
+                        href="/superadmin/user-management/sellers"
+                        class="flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-all
+                        {isActive('/superadmin/user-management/sellers')
+                            ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20'
+                            : 'hover:bg-slate-800/80 hover:text-white'}"
+                    >
+                        <Store class="h-5 w-5 shrink-0 text-teal-400" />
+                        {#if !isCollapsed}
+                            <span>Data Seller</span>
                         {/if}
                     </Link>
 
@@ -473,6 +488,20 @@
                         <Receipt class="h-5 w-5 shrink-0 text-amber-400" />
                         {#if !isCollapsed}
                             <span>Tagihan Konveksi</span>
+                        {/if}
+                    </Link>
+
+                    <!-- Hutang Konveksi -->
+                    <Link
+                        href="/superadmin/finance/hutang-konveksi"
+                        class="flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-all
+                        {isActive('/superadmin/finance/hutang-konveksi')
+                            ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20'
+                            : 'hover:bg-slate-800/80 hover:text-white'}"
+                    >
+                        <Landmark class="h-5 w-5 shrink-0 text-rose-400" />
+                        {#if !isCollapsed}
+                            <span>Hutang Konveksi</span>
                         {/if}
                     </Link>
 

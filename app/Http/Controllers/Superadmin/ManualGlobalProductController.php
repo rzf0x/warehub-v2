@@ -35,7 +35,7 @@ class ManualGlobalProductController extends Controller
             ->paginate(15)
             ->withQueryString();
 
-        $sellers = Seller::select('id', 'seller_name as name')->get();
+        $sellers = Seller::active()->select('id', 'seller_name as name')->get();
         $warehouses = Warehouse::select('id', 'name')->get();
         $warehouseVariants = ProductVariant::with('product:id,product_name')
             ->select('id', 'product_id', 'sku', 'size', 'color')

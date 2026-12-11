@@ -73,6 +73,31 @@ class StockInController extends Controller
             });
     }
 
+    /**
+     * @return array{periods: \Illuminate\Database\Eloquent\Collection<int, Period>, activePeriod: Period|null}
+     */
+    private function getPeriodsWithActiveMeta(): array
+    {
+        $periodCols = $this->getTableColumns('periods');
+        $periodSelect = ['id', 'name'];
+        if (isset($periodCols['is_active'])) {
+            $periodSelect[] = 'is_active';
+        }
+        if (isset($periodCols['is_public'])) {
+            $periodSelect[] = 'is_public';
+        }
+
+        $periods = Period::select($periodSelect)->latest('id')->get();
+        $activePeriod = $periods->first(function ($p) {
+            return (bool) ($p->is_active ?? $p->is_public ?? false);
+        }) ?? $periods->first();
+
+        return [
+            'periods' => $periods,
+            'activePeriod' => $activePeriod,
+        ];
+    }
+
     public function index(Request $request)
     {
         $search = $request->input('search');
@@ -82,22 +107,11 @@ class StockInController extends Controller
         $startDate = $request->input('start_date');
         $endDate = $request->input('end_date');
 
-        $periodCols = $this->getTableColumns('periods');
-        $periodSelect = ['id', 'name'];
-        if (isset($periodCols['is_active'])) {
-            $periodSelect[] = 'is_active';
-        }
-        if (isset($periodCols['is_public'])) {
-            $periodSelect[] = 'is_public';
-        }
-        $periods = Period::select($periodSelect)->latest('id')->get();
+        ['periods' => $periods, 'activePeriod' => $activePeriod] = $this->getPeriodsWithActiveMeta();
 
         // Default to active period when period_id is not explicitly provided
         $requestedPeriodId = $request->input('period_id');
         if ($requestedPeriodId === null || $requestedPeriodId === '') {
-            $activePeriod = $periods->first(function ($p) {
-                return (bool) ($p->is_active ?? $p->is_public ?? false);
-            }) ?? $periods->first();
             $periodId = $activePeriod ? (string) $activePeriod->id : 'all';
         } else {
             $periodId = (string) $requestedPeriodId;
@@ -195,8 +209,8 @@ class StockInController extends Controller
         })->values();
 
         $warehouses = Warehouse::select('id', 'name')->get();
-        $sellers = Seller::select('id', 'seller_name')->orderBy('seller_name')->get();
-        $konveksis = Konveksi::select('id', 'name')->orderBy('name')->get();
+        $sellers = Seller::active()->select('id', 'seller_name')->orderBy('seller_name')->get();
+        $konveksis = Konveksi::active()->select('id', 'name')->orderBy('name')->get();
 
         $summary = [
             'total_transactions' => $stockInsPayload->count(),
@@ -424,11 +438,19 @@ class StockInController extends Controller
 
     public function create()
     {
+        ['periods' => $periods, 'activePeriod' => $activePeriod] = $this->getPeriodsWithActiveMeta();
+        $konveksis = Konveksi::active()->select('id', 'name')->orderBy('name')->get();
+        $defaultKonveksi = $konveksis->first(function ($k) {
+            return str_contains(strtolower((string) $k->name), 'aa gym');
+        }) ?? $konveksis->first();
+
         return Inertia::render('Superadmin/Warehouse/StockIn/Form', [
             'warehouses' => Warehouse::select('id', 'name')->get(),
-            'periods' => Period::select('id', 'name')->latest('id')->get(),
-            'sellers' => Seller::select('id', 'seller_name')->orderBy('seller_name')->get(),
-            'konveksis' => Konveksi::select('id', 'name')->orderBy('name')->get(),
+            'periods' => $periods,
+            'defaultPeriodId' => $activePeriod?->id,
+            'sellers' => Seller::active()->select('id', 'seller_name')->orderBy('seller_name')->get(),
+            'konveksis' => $konveksis,
+            'defaultKonveksiId' => $defaultKonveksi?->id,
             'defaultInvoiceNumber' => $this->generateUniqueInvoiceNumber(),
         ]);
     }
@@ -458,11 +480,35 @@ class StockInController extends Controller
             }
         }
 
+        ['periods' => $periods] = $this->getPeriodsWithActiveMeta();
+        $usedKonveksiIds = $stockIn->items->pluck('konveksi_id')->filter()->unique()->values()->all();
+        $konveksis = Konveksi::query()
+            ->when(Konveksi::hasIsActiveColumn(), function ($q) use ($usedKonveksiIds) {
+                $q->where('is_active', true)
+                    ->when(!empty($usedKonveksiIds), fn ($sub) => $sub->orWhereIn('id', $usedKonveksiIds));
+            })
+            ->select('id', 'name')
+            ->orderBy('name')
+            ->get();
+        $defaultKonveksi = $konveksis->first(function ($k) {
+            return str_contains(strtolower((string) $k->name), 'aa gym');
+        }) ?? $konveksis->first();
+
+        $editSellers = Seller::query()
+            ->when(Seller::hasIsActiveColumn(), function ($q) use ($sellerIds) {
+                $q->where('is_active', true)
+                    ->when(!empty($sellerIds), fn ($sub) => $sub->orWhereIn('id', $sellerIds));
+            })
+            ->select('id', 'seller_name')
+            ->orderBy('seller_name')
+            ->get();
+
         return Inertia::render('Superadmin/Warehouse/StockIn/Form', [
             'warehouses' => Warehouse::select('id', 'name')->get(),
-            'periods' => Period::select('id', 'name')->latest('id')->get(),
-            'sellers' => Seller::select('id', 'seller_name')->orderBy('seller_name')->get(),
-            'konveksis' => Konveksi::select('id', 'name')->orderBy('name')->get(),
+            'periods' => $periods,
+            'sellers' => $editSellers,
+            'konveksis' => $konveksis,
+            'defaultKonveksiId' => $defaultKonveksi?->id,
             'stockIn' => [
                 'id' => $stockIn->id,
                 'warehouse_id' => $stockIn->warehouse_id,

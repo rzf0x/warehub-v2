@@ -15,7 +15,7 @@ class ProductBundleController extends Controller
 {
     public function create()
     {
-        $sellers = Seller::select('id', 'seller_name as name')->get();
+        $sellers = Seller::active()->select('id', 'seller_name as name')->get();
         $availableVariants = ProductVariant::with(['product'])
             ->select('id', 'product_id', 'sku', 'size', 'color', 'price', 'selling_price')
             ->get();

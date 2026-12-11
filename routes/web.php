@@ -4,6 +4,7 @@ use App\Http\Controllers\Superadmin\DashboardController;
 use App\Http\Controllers\Superadmin\PengadaanController;
 use App\Http\Controllers\Superadmin\PermissionController;
 use App\Http\Controllers\Superadmin\RoleController;
+use App\Http\Controllers\Superadmin\SellerController;
 use App\Http\Controllers\Superadmin\StoreController;
 use App\Http\Controllers\Superadmin\UserController;
 use Illuminate\Support\Facades\Route;
@@ -49,6 +50,11 @@ Route::middleware(['auth'])->group(function () {
             Route::resource('roles', RoleController::class);
             Route::resource('permissions', PermissionController::class)->only(['index', 'store', 'destroy']);
 
+            // Sellers (Aktif / Nonaktif)
+            Route::get('/sellers', [SellerController::class, 'index'])->name('sellers.index');
+            Route::put('/sellers/{seller}', [SellerController::class, 'update'])->name('sellers.update');
+            Route::patch('/sellers/{seller}/toggle-active', [SellerController::class, 'toggleActive'])->name('sellers.toggle-active');
+
             // Stores
             Route::resource('stores', StoreController::class);
 
@@ -65,6 +71,7 @@ Route::middleware(['auth'])->group(function () {
             Route::resource('periods', PeriodController::class)->except(['create', 'edit', 'show']);
             Route::get('periods/{period}/stock-in', [PeriodController::class, 'stockIn'])->name('periods.stock-in');
             Route::get('periods/{period}/stock-out', [PeriodController::class, 'stockOut'])->name('periods.stock-out');
+            Route::patch('konveksis/{konveksi}/toggle-active', [KonveksiController::class, 'toggleActive'])->name('konveksis.toggle-active');
             Route::resource('konveksis', KonveksiController::class)->except(['create', 'edit', 'show']);
 
             // Katalog Produk & Bundle
@@ -157,6 +164,10 @@ Route::middleware(['auth'])->group(function () {
             Route::get('konveksi-debt/{konveksi}', [\App\Http\Controllers\Superadmin\KonveksiDebtController::class, 'show'])->name('konveksi-debt.show');
             Route::post('konveksi-debt/{konveksi}/payment', [\App\Http\Controllers\Superadmin\KonveksiDebtController::class, 'storePayment'])->name('konveksi-debt.payment.store');
             Route::delete('konveksi-debt/payment/{payment}', [\App\Http\Controllers\Superadmin\KonveksiDebtController::class, 'destroyPayment'])->name('konveksi-debt.payment.destroy');
+
+            // Hutang Konveksi (Ringkasan Hutang Seller & HPP per Konveksi)
+            Route::get('hutang-konveksi', [\App\Http\Controllers\Superadmin\WarehouseKonveksiDebtController::class, 'index'])->name('hutang-konveksi.index');
+            Route::get('hutang-konveksi/{konveksi}', [\App\Http\Controllers\Superadmin\WarehouseKonveksiDebtController::class, 'show'])->name('hutang-konveksi.show');
 
             // Laporan Penghasilan Seller
             Route::get('seller-income-report', [\App\Http\Controllers\Superadmin\SellerIncomeReportController::class, 'index'])->name('seller-income-report.index');

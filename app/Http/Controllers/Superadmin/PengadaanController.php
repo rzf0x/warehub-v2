@@ -27,7 +27,7 @@ class PengadaanController extends Controller
         }
 
         $pengadaans = $query->latest()->paginate(10)->withQueryString();
-        $sellers = Seller::all();
+        $sellers = Seller::active()->orderBy('seller_name')->get();
         $users = User::all();
 
         return Inertia::render('Superadmin/UserManagement/Pengadaan/Index', [

@@ -32,7 +32,7 @@ class ProofTransferController extends Controller
             ->paginate(15)
             ->withQueryString();
 
-        $sellers = Seller::select('id', 'seller_name')->orderBy('seller_name')->get();
+        $sellers = Seller::active()->select('id', 'seller_name')->orderBy('seller_name')->get();
         $stores = Store::select('id', 'seller_id', 'store_name')->get();
 
         $summary = [

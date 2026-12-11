@@ -1201,7 +1201,7 @@ class KonfirmasiBarangController extends Controller
      */
     private function getAllSellersWithStores(): array
     {
-        return Seller::query()
+        return Seller::active()
             ->select('id', 'seller_name')
             ->with(['stores:id,seller_id,store_name,marketplace'])
             ->orderBy('seller_name')

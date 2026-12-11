@@ -22,10 +22,10 @@ class SellerIncomeReportController extends Controller
         $startDate = $request->input('start_date');
         $endDate = $request->input('end_date');
 
-        $sellers = Seller::select('id', 'seller_name')->orderBy('seller_name')->get();
+        $sellers = Seller::active()->select('id', 'seller_name')->orderBy('seller_name')->get();
         $periods = Period::select('id', 'name')->get();
 
-        $sellerQuery = Seller::query()
+        $sellerQuery = Seller::active()
             ->when($sellerId, fn($q) => $q->where('id', $sellerId))
             ->get();
 
@@ -102,7 +102,7 @@ class SellerIncomeReportController extends Controller
         $startDate = $request->input('start_date');
         $endDate = $request->input('end_date');
 
-        $sellerQuery = Seller::query()
+        $sellerQuery = Seller::active()
             ->when($sellerId, fn($q) => $q->where('id', $sellerId))
             ->get();
 

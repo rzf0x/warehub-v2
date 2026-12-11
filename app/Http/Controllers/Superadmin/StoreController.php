@@ -33,7 +33,7 @@ class StoreController extends Controller
         }
 
         $stores = $query->latest()->paginate(10)->withQueryString();
-        $sellers = Seller::all();
+        $sellers = Seller::active()->orderBy('seller_name')->get();
 
         return Inertia::render('Superadmin/UserManagement/Stores/Index', [
             'stores' => $stores,

@@ -271,8 +271,8 @@ class StockOutController extends Controller
 
         $warehouses = Warehouse::select('id', 'name')->get();
         $stores = Store::with('seller:id,seller_name')->select('id', 'seller_id', 'store_name', 'marketplace')->get();
-        $sellers = Seller::select('id', 'seller_name')->get();
-        $konveksis = Konveksi::select('id', 'name')->get();
+        $sellers = Seller::active()->select('id', 'seller_name')->get();
+        $konveksis = Konveksi::active()->select('id', 'name')->get();
         $categories = Category::select('id', 'name')->get();
         $brands = Brand::select('id', 'name')->get();
         $templates = VariantTemplate::with('items')->select('id', 'template_name')->get();
@@ -568,8 +568,8 @@ class StockOutController extends Controller
         $warehouses = Warehouse::select('id', 'name')->get();
         $stores = Store::with('seller:id,seller_name')->select('id', 'seller_id', 'store_name', 'marketplace')->get();
         $periods = Period::select('id', 'name', 'is_active')->latest()->get();
-        $sellers = Seller::select('id', 'seller_name')->get();
-        $konveksis = Konveksi::select('id', 'name')->get();
+        $sellers = Seller::active()->select('id', 'seller_name')->get();
+        $konveksis = Konveksi::active()->select('id', 'name')->get();
         $categories = Category::select('id', 'name')->get();
         $brands = Brand::select('id', 'name')->get();
         $templates = VariantTemplate::with('items')->select('id', 'template_name')->get();
@@ -2564,10 +2564,10 @@ class StockOutController extends Controller
             ->orderBy('start_date', 'desc')
             ->orderBy('id', 'desc')
             ->get();
-        $sellers = Seller::select('id', 'seller_name')
+        $sellers = Seller::active()->select('id', 'seller_name')
             ->orderBy('seller_name', 'asc')
             ->get();
-        $konveksis = Konveksi::select('id', 'name')
+        $konveksis = Konveksi::active()->select('id', 'name')
             ->orderBy('name', 'asc')
             ->get();
 
@@ -3313,7 +3313,7 @@ class StockOutController extends Controller
         $periods = Period::select('id', 'name', 'start_date', 'end_date')->latest()->get();
         $warehouses = Warehouse::select('id', 'name')->get();
         $stores = Store::select('id', 'store_name')->get();
-        $sellers = Seller::select('id', 'seller_name')->orderBy('seller_name')->get();
+        $sellers = Seller::active()->select('id', 'seller_name')->orderBy('seller_name')->get();
 
         // Query stock outs based on filters
         $stockOutQuery = StockOut::query()

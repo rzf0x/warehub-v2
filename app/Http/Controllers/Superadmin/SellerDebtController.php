@@ -20,7 +20,7 @@ class SellerDebtController extends Controller
         $search = $request->input('search');
         $periodId = $request->input('period_id');
 
-        $sellersQuery = Seller::query()
+        $sellersQuery = Seller::active()
             ->when($search, fn($q) => $q->where('seller_name', 'like', "%{$search}%"))
             ->orderBy('seller_name')
             ->get();
@@ -236,7 +236,7 @@ class SellerDebtController extends Controller
     {
         $sellerId = $request->input('seller_id');
 
-        $sellers = Seller::select('id', 'seller_name')->orderBy('seller_name')->get();
+        $sellers = Seller::active()->select('id', 'seller_name')->orderBy('seller_name')->get();
 
         $querySellers = $sellerId ? Seller::where('id', $sellerId)->get() : $sellers;
 
@@ -265,7 +265,7 @@ class SellerDebtController extends Controller
 
     public function konveksiSimulation(Request $request)
     {
-        $sellers = Seller::select('id', 'seller_name')->orderBy('seller_name')->get();
+        $sellers = Seller::active()->select('id', 'seller_name')->orderBy('seller_name')->get();
 
         return Inertia::render('Superadmin/Finance/SellerDebt/KonveksiSimulation', [
             'sellers' => $sellers,

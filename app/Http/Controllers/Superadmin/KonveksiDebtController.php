@@ -17,7 +17,7 @@ class KonveksiDebtController extends Controller
     {
         $search = $request->input('search');
 
-        $konveksis = Konveksi::query()
+        $konveksis = Konveksi::active()
             ->when($search, fn($q) => $q->where('name', 'like', "%{$search}%"))
             ->orderBy('name')
             ->get();

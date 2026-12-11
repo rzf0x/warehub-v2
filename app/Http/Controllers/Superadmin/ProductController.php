@@ -46,7 +46,7 @@ class ProductController extends Controller
             ->paginate(10)
             ->withQueryString();
 
-        $sellers = Seller::select('id', 'seller_name as name')->get();
+        $sellers = Seller::active()->select('id', 'seller_name as name')->get();
         $brands = Brand::select('id', 'name')->get();
 
         return Inertia::render('Superadmin/Warehouse/Products/Index', [
@@ -65,10 +65,10 @@ class ProductController extends Controller
     {
         return Inertia::render('Superadmin/Warehouse/Products/ProductForm', [
             'product' => null,
-            'sellers' => Seller::select('id', 'seller_name')->get(),
+            'sellers' => Seller::active()->select('id', 'seller_name')->get(),
             'brands' => Brand::select('id', 'name')->get(),
             'categories' => Category::select('id', 'name')->get(),
-            'konveksis' => Konveksi::select('id', 'name')->get(),
+            'konveksis' => Konveksi::active()->select('id', 'name')->get(),
             'variantTemplates' => VariantTemplate::with('items')->get(),
             'prefill' => [
                 'sku' => $request->query('sku', ''),
@@ -129,12 +129,28 @@ class ProductController extends Controller
     {
         $product->load(['variants']);
 
+        $editSellers = Seller::query()
+            ->when(Seller::hasIsActiveColumn(), function ($q) use ($product) {
+                $q->where('is_active', true)
+                    ->when($product->seller_id, fn ($sub) => $sub->orWhere('id', $product->seller_id));
+            })
+            ->select('id', 'seller_name')
+            ->get();
+
+        $editKonveksis = Konveksi::query()
+            ->when(Konveksi::hasIsActiveColumn(), function ($q) use ($product) {
+                $q->where('is_active', true)
+                    ->when($product->konveksi_id, fn ($sub) => $sub->orWhere('id', $product->konveksi_id));
+            })
+            ->select('id', 'name')
+            ->get();
+
         return Inertia::render('Superadmin/Warehouse/Products/ProductForm', [
             'product' => $product,
-            'sellers' => Seller::select('id', 'seller_name')->get(),
+            'sellers' => $editSellers,
             'brands' => Brand::select('id', 'name')->get(),
             'categories' => Category::select('id', 'name')->get(),
-            'konveksis' => Konveksi::select('id', 'name')->get(),
+            'konveksis' => $editKonveksis,
             'variantTemplates' => VariantTemplate::with('items')->get(),
         ]);
     }

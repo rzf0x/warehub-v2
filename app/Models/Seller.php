@@ -16,6 +16,8 @@ class Seller extends Model
 
     protected static ?bool $hasUuidColumnCache = null;
 
+    protected static ?bool $hasIsActiveColumnCache = null;
+
     public static function hasUuidColumn(): bool
     {
         if (static::$hasUuidColumnCache === null) {
@@ -29,11 +31,40 @@ class Seller extends Model
         return static::$hasUuidColumnCache;
     }
 
+    public static function hasIsActiveColumn(): bool
+    {
+        if (static::$hasIsActiveColumnCache === null) {
+            try {
+                static::$hasIsActiveColumnCache = Schema::hasColumn('sellers', 'is_active');
+            } catch (\Throwable) {
+                static::$hasIsActiveColumnCache = false;
+            }
+        }
+
+        return static::$hasIsActiveColumnCache;
+    }
+
+    public static function resetSchemaCache(): void
+    {
+        static::$hasUuidColumnCache = null;
+        static::$hasIsActiveColumnCache = null;
+    }
+
+    public function scopeActive($query)
+    {
+        if (static::hasIsActiveColumn()) {
+            $query->where($this->getTable() . '.is_active', true);
+        }
+
+        return $query;
+    }
+
     protected $fillable = [
         'uuid',
         'user_id',
         'brand_id',
         'seller_name',
+        'is_active',
         'phone',
         'address',
         'stock_thresholds',
@@ -77,6 +108,7 @@ class Seller extends Model
     protected function casts(): array
     {
         return [
+            'is_active' => 'boolean',
             'stock_thresholds' => 'array',
         ];
     }
