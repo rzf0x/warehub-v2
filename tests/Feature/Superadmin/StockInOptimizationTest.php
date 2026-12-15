@@ -39,7 +39,7 @@ class StockInOptimizationTest extends TestCase
 
     private function seedFixtures(): array
     {
-        $user = User::factory()->create();
+        $user = $this->createAdminUser();
         $warehouse = Warehouse::create(['name' => 'Gudang Utama', 'location' => 'Bandung']);
         $activePeriod = Period::create([
             'name' => 'Periode Aktif Nov',

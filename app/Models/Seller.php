@@ -18,30 +18,34 @@ class Seller extends Model
 
     protected static ?bool $hasIsActiveColumnCache = null;
 
-    public static function hasUuidColumn(): bool
+    protected static function loadSchemaColumns(): void
     {
-        if (static::$hasUuidColumnCache === null) {
-            try {
-                static::$hasUuidColumnCache = Schema::hasColumn('sellers', 'uuid');
-            } catch (\Throwable) {
-                static::$hasUuidColumnCache = true;
-            }
+        if (static::$hasUuidColumnCache !== null && static::$hasIsActiveColumnCache !== null) {
+            return;
         }
 
-        return static::$hasUuidColumnCache;
+        try {
+            $columns = Schema::getColumnListing('sellers');
+            static::$hasUuidColumnCache = in_array('uuid', $columns, true);
+            static::$hasIsActiveColumnCache = in_array('is_active', $columns, true);
+        } catch (\Throwable) {
+            static::$hasUuidColumnCache = true;
+            static::$hasIsActiveColumnCache = false;
+        }
+    }
+
+    public static function hasUuidColumn(): bool
+    {
+        static::loadSchemaColumns();
+
+        return (bool) static::$hasUuidColumnCache;
     }
 
     public static function hasIsActiveColumn(): bool
     {
-        if (static::$hasIsActiveColumnCache === null) {
-            try {
-                static::$hasIsActiveColumnCache = Schema::hasColumn('sellers', 'is_active');
-            } catch (\Throwable) {
-                static::$hasIsActiveColumnCache = false;
-            }
-        }
+        static::loadSchemaColumns();
 
-        return static::$hasIsActiveColumnCache;
+        return (bool) static::$hasIsActiveColumnCache;
     }
 
     public static function resetSchemaCache(): void
@@ -53,7 +57,7 @@ class Seller extends Model
     public function scopeActive($query)
     {
         if (static::hasIsActiveColumn()) {
-            $query->where($this->getTable() . '.is_active', true);
+            $query->where($this->getTable().'.is_active', true);
         }
 
         return $query;

@@ -7,6 +7,7 @@ use App\Models\Period;
 use App\Models\Stock;
 use App\Models\StockIn;
 use App\Models\StockOut;
+use App\Support\AccessRoles;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -19,6 +20,9 @@ class DashboardController extends Controller
         if ($user && !$user->hasAnyRole(['super-admin', 'superadmin']) && ($user->hasRole('seller') || $user->sellers()->exists())) {
             return redirect()->route('seller.dashboard');
         }
+
+        // Only admin roles may see the warehouse/finance dashboard metrics
+        abort_unless($user && $user->hasAnyRole(AccessRoles::ADMIN), 403);
 
         $allPeriods = Period::orderBy('start_date', 'desc')->get();
 

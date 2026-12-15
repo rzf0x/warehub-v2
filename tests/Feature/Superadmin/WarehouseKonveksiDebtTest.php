@@ -41,7 +41,7 @@ class WarehouseKonveksiDebtTest extends TestCase
 
     private function seedFixtures(): array
     {
-        $user = User::factory()->create();
+        $user = $this->createAdminUser();
         $warehouse = Warehouse::create(['name' => 'Gudang Bandung', 'location' => 'Bandung']);
         $period = Period::create([
             'name' => 'Desember 2026',

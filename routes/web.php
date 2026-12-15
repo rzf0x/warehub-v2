@@ -7,6 +7,7 @@ use App\Http\Controllers\Superadmin\RoleController;
 use App\Http\Controllers\Superadmin\SellerController;
 use App\Http\Controllers\Superadmin\StoreController;
 use App\Http\Controllers\Superadmin\UserController;
+use App\Support\AccessRoles;
 use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
 
@@ -33,7 +34,7 @@ Route::redirect('/', '/login')->name('home');
 Route::middleware(['auth'])->group(function () {
     Route::get('dashboard', [DashboardController::class, 'index'])->name('dashboard');
 
-    Route::prefix('superadmin')->name('superadmin.')->group(function () {
+    Route::prefix('superadmin')->name('superadmin.')->middleware(AccessRoles::middleware(AccessRoles::ADMIN))->group(function () {
         // Dashboard Superadmin
         Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
         Route::get('/maintenance-preview', fn() => response()->view('errors.503', [], 503))->name('maintenance.preview');
@@ -79,6 +80,7 @@ Route::middleware(['auth'])->group(function () {
             Route::get('products/bundle/create', [ProductBundleController::class, 'create'])->name('products.bundle.create');
             Route::post('products/bundle', [ProductBundleController::class, 'store'])->name('products.bundle.store');
             Route::get('products/by-seller', [ProductBySellerController::class, 'index'])->name('products.by-seller');
+            Route::get('products/by-seller/{seller}', [ProductBySellerController::class, 'show'])->whereUuid('seller')->name('products.by-seller.show');
             Route::resource('products', ProductController::class);
 
             // Template Varian Massal
@@ -210,7 +212,7 @@ Route::middleware(['auth'])->group(function () {
     });
 
     // PORTAL SELLER / MITRA MOBILE WEB VIEW
-    Route::prefix('seller')->name('seller.')->group(function () {
+    Route::prefix('seller')->name('seller.')->middleware(AccessRoles::middleware(AccessRoles::SELLER_PORTAL))->group(function () {
         Route::get('/dashboard', [\App\Http\Controllers\Seller\DashboardController::class, 'index'])->name('dashboard');
 
         // Store Management
@@ -239,5 +241,7 @@ Route::middleware(['auth'])->group(function () {
 require __DIR__.'/settings.php';
 
 Route::fallback(function () {
-    return Inertia::render('Error', ['status' => 404]);
+    return Inertia::render('Error', ['status' => 404])
+        ->toResponse(request())
+        ->setStatusCode(404);
 });

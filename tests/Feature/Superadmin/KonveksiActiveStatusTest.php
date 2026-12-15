@@ -40,7 +40,7 @@ class KonveksiActiveStatusTest extends TestCase
 
     public function test_konveksi_management_lists_all_and_toggles_active_status(): void
     {
-        $user = User::factory()->create();
+        $user = $this->createAdminUser();
         $activeKonveksi = Konveksi::create(['name' => 'AA GYM', 'is_active' => true]);
         $inactiveKonveksi = Konveksi::create(['name' => 'Parlan Lama', 'is_active' => false]);
 
@@ -72,7 +72,7 @@ class KonveksiActiveStatusTest extends TestCase
 
     public function test_inactive_konveksis_are_hidden_from_public_module_listings(): void
     {
-        $user = User::factory()->create();
+        $user = $this->createAdminUser();
         $warehouse = Warehouse::create(['name' => 'Gudang Utama', 'location' => 'Bandung']);
         $period = Period::create([
             'name' => 'Periode Aktif',

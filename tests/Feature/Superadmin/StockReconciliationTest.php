@@ -57,7 +57,7 @@ class StockReconciliationTest extends TestCase
 
     public function test_reconciliation_page_calculates_per_variant_debt_with_bundle_unpacking_and_prefix_grouping(): void
     {
-        $user = User::factory()->create();
+        $user = $this->createAdminUser();
         $warehouse = Warehouse::create(['name' => 'Gudang Utama', 'location' => 'Jakarta']);
         $period = Period::create([
             'name' => 'Periode Test',
@@ -226,7 +226,7 @@ class StockReconciliationTest extends TestCase
 
     public function test_exports_csv_template_and_pdf_return_ok(): void
     {
-        $user = User::factory()->create();
+        $user = $this->createAdminUser();
         $warehouse = Warehouse::create(['name' => 'Gudang Utama']);
         $seller = Seller::create(['seller_name' => 'Mitra Export']);
         $product = Product::create([
@@ -276,7 +276,7 @@ class StockReconciliationTest extends TestCase
 
     public function test_reset_zero_and_apply_opname_only_mutate_stocks_and_audit_logs_without_touching_debt_items(): void
     {
-        $user = User::factory()->create();
+        $user = $this->createAdminUser();
         $warehouseMain = Warehouse::create(['name' => 'Gudang A']);
         $warehouseOther = Warehouse::create(['name' => 'Gudang B']);
 

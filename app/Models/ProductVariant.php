@@ -6,10 +6,58 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\Schema;
 
 class ProductVariant extends Model
 {
     use HasFactory;
+
+    /**
+     * @var array<int, string>|null
+     */
+    protected static ?array $columnsCache = null;
+
+    /**
+     * @return array<int, string>
+     */
+    public static function getTableColumns(): array
+    {
+        if (static::$columnsCache === null) {
+            try {
+                static::$columnsCache = Schema::getColumnListing('product_variants');
+            } catch (\Throwable) {
+                static::$columnsCache = ['id', 'product_id', 'sku', 'size', 'color', 'price'];
+            }
+        }
+
+        return static::$columnsCache;
+    }
+
+    public static function hasColumn(string $column): bool
+    {
+        return in_array($column, static::getTableColumns(), true);
+    }
+
+    /**
+     * Filter desired column names against actual table schema.
+     *
+     * @param  array<int, string>  $desired
+     * @return array<int, string>
+     */
+    public static function availableColumns(array $desired): array
+    {
+        $existing = static::getTableColumns();
+        if ($existing === []) {
+            return ['*'];
+        }
+
+        return array_values(array_intersect($desired, $existing));
+    }
+
+    public static function resetSchemaCache(): void
+    {
+        static::$columnsCache = null;
+    }
 
     protected $fillable = [
         'product_id',

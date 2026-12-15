@@ -42,7 +42,7 @@ class StockOutChunkedSaveTest extends TestCase
 
     private function seedBaseFixtures(): array
     {
-        $user = User::factory()->create();
+        $user = $this->createAdminUser();
         $warehouse = Warehouse::create(['name' => 'Gudang Utama', 'location' => 'Bandung']);
         $period = Period::create([
             'name' => 'Periode Test',

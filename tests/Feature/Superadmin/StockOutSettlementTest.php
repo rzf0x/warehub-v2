@@ -39,7 +39,7 @@ class StockOutSettlementTest extends TestCase
 
     public function test_settlement_aggregates_hierarchy_konveksi_and_large_resi_summary_with_low_memory(): void
     {
-        $user = User::factory()->create();
+        $user = $this->createAdminUser();
         $warehouse = Warehouse::create(['name' => 'Gudang Utama', 'location' => 'Bandung']);
 
         $period1 = Period::create([

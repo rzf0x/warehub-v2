@@ -39,7 +39,7 @@ class SellerActiveStatusTest extends TestCase
 
     public function test_seller_management_lists_all_and_toggles_active_status(): void
     {
-        $user = User::factory()->create();
+        $user = $this->createAdminUser();
         $activeSeller = Seller::create(['seller_name' => 'Seller Aktif A', 'is_active' => true]);
         $inactiveSeller = Seller::create(['seller_name' => 'Seller Nonaktif B', 'is_active' => false]);
 
@@ -71,7 +71,7 @@ class SellerActiveStatusTest extends TestCase
 
     public function test_inactive_sellers_are_hidden_from_public_module_listings(): void
     {
-        $user = User::factory()->create();
+        $user = $this->createAdminUser();
         $warehouse = Warehouse::create(['name' => 'Gudang Utama', 'location' => 'Bandung']);
         $period = Period::create([
             'name' => 'Periode Aktif',

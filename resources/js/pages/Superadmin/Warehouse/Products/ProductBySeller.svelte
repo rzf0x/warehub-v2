@@ -21,26 +21,26 @@
         product_name: string;
         sku: string;
         product_type: string;
-        seller?: { id: number; name: string };
-        brand?: { id: number; name: string };
-        category?: { id: number; name: string };
-        konveksi?: { id: number; name: string };
+        seller?: { name: string } | null;
+        brand?: { name: string } | null;
+        category?: { name: string } | null;
+        konveksi?: { name: string } | null;
         variants: Variant[];
         created_at: string;
     }
 
     interface SellerItem {
-        id: number;
+        route_key: string;
         name: string;
         brand_name?: string | null;
-        products_count: number;
+        products_count?: number;
     }
 
     let {
         sellers = [],
         selectedSeller = null,
         products = null,
-        filters = { seller_id: '', search: '' },
+        filters = { search: '' },
     }: {
         sellers?: SellerItem[];
         selectedSeller?: SellerItem | null;
@@ -51,12 +51,17 @@
             last_page: number;
             total: number;
         } | null;
-        filters?: { seller_id?: string; search?: string };
+        filters?: { search?: string };
     } = $props();
 
-    let sellerId = $state(filters.seller_id ?? '');
-    let search = $state(filters.search ?? '');
+    let selectedSellerKey = $state('');
+    let search = $state('');
     let sellerSearch = $state('');
+
+    $effect(() => {
+        selectedSellerKey = selectedSeller?.route_key ?? '';
+        search = filters.search ?? '';
+    });
 
     let isDetailModalOpen = $state(false);
     let detailProduct = $state<ProductItem | null>(null);
@@ -69,20 +74,35 @@
         )
     );
 
-    function selectSeller(id: number | string) {
-        sellerId = String(id);
+    // Partial reload: skip re-fetching the (heavy) sellers list on seller switch / search / paginate
+    const PARTIAL_PROPS = ['selectedSeller', 'products', 'filters'];
+    const SEARCH_MAX_LENGTH = 100;
+
+    function sellerUrl(routeKey: string): string {
+        return `/superadmin/warehouse/products/by-seller/${encodeURIComponent(routeKey)}`;
+    }
+
+    function selectSeller(routeKey: string) {
+        if (!routeKey) {
+            clearSelectedSeller();
+            return;
+        }
+        selectedSellerKey = routeKey;
         search = '';
-        router.get('/superadmin/warehouse/products/by-seller', { seller_id: sellerId }, { preserveState: true });
+        router.get(sellerUrl(routeKey), {}, { preserveState: true, only: PARTIAL_PROPS });
     }
 
     function clearSelectedSeller() {
-        sellerId = '';
+        selectedSellerKey = '';
         search = '';
-        router.get('/superadmin/warehouse/products/by-seller', {}, { preserveState: true });
+        router.get('/superadmin/warehouse/products/by-seller', {}, { preserveState: true, only: PARTIAL_PROPS });
     }
 
     function handleSearchProducts() {
-        router.get('/superadmin/warehouse/products/by-seller', { seller_id: sellerId, search }, { preserveState: true, replace: true });
+        if (!selectedSellerKey) return;
+        const term = search.trim().slice(0, SEARCH_MAX_LENGTH);
+        const query = term ? { search: term } : {};
+        router.get(sellerUrl(selectedSellerKey), query, { preserveState: true, replace: true, only: PARTIAL_PROPS });
     }
 
     function openDetailModal(prod: ProductItem) {
@@ -151,7 +171,7 @@
                 {#each filteredSellers as seller}
                     <button
                         type="button"
-                        onclick={() => selectSeller(seller.id)}
+                        onclick={() => selectSeller(seller.route_key)}
                         class="text-left rounded-2xl bg-white dark:bg-slate-900 p-6 shadow-xs border border-slate-100 dark:border-slate-800 hover:border-indigo-500 dark:hover:border-indigo-500 hover:shadow-md transition-all group flex flex-col justify-between space-y-4"
                     >
                         <div class="flex items-start justify-between w-full">
@@ -198,12 +218,12 @@
                 <!-- Seller Quick Select Dropdown -->
                 <div class="w-full md:w-64">
                     <select
-                        bind:value={sellerId}
-                        onchange={() => selectSeller(sellerId)}
+                        bind:value={selectedSellerKey}
+                        onchange={() => selectSeller(selectedSellerKey)}
                         class="w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-4 py-2.5 text-sm text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                     >
                         {#each sellers as s}
-                            <option value={String(s.id)}>{s.name} ({s.products_count} produk)</option>
+                            <option value={s.route_key}>{s.name} ({s.products_count ?? 0} produk)</option>
                         {/each}
                     </select>
                 </div>
@@ -214,6 +234,7 @@
                     <input
                         type="text"
                         bind:value={search}
+                        maxlength={SEARCH_MAX_LENGTH}
                         onkeyup={(e) => e.key === 'Enter' && handleSearchProducts()}
                         placeholder="Cari produk atau SKU milik seller ini..."
                         class="w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 pl-10 pr-4 py-2.5 text-sm text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
@@ -286,7 +307,7 @@
                     {/each}
                 </div>
 
-                <Pagination links={products.links} />
+                <Pagination links={products.links} only={PARTIAL_PROPS} />
             {:else}
                 <div class="rounded-2xl bg-white dark:bg-slate-900 p-12 text-center text-slate-400 border border-slate-100 dark:border-slate-800">
                     Seller ini belum memiliki produk terdaftar.
