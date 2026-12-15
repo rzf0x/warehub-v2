@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { onMount } from 'svelte';
+    import { onMount, type Snippet } from 'svelte';
     import { usePage, router } from '@inertiajs/svelte';
     import AdminSidebar from '@/components/AdminSidebar.svelte';
     import Toast from '@/components/Toast.svelte';
@@ -25,9 +25,29 @@
         children?: Snippet;
     } = $props();
 
-    let isSidebarCollapsed = $state(false);
+    const SIDEBAR_COLLAPSED_KEY = 'warehub:sidebar-collapsed';
+
+    function readSidebarCollapsed(): boolean {
+        if (typeof window === 'undefined') return false;
+        try {
+            return window.localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === 'true';
+        } catch {
+            return false;
+        }
+    }
+
+    let isSidebarCollapsed = $state(readSidebarCollapsed());
     let userDropdownOpen = $state(false);
     let isDark = $state(false);
+
+    function toggleSidebarCollapsed() {
+        isSidebarCollapsed = !isSidebarCollapsed;
+        try {
+            window.localStorage.setItem(SIDEBAR_COLLAPSED_KEY, String(isSidebarCollapsed));
+        } catch {
+            // Ignore storage errors
+        }
+    }
 
     onMount(() => {
         initializeTheme();
@@ -69,7 +89,7 @@
             <div class="flex items-center gap-4">
                 <!-- Sidebar Toggle -->
                 <button
-                    onclick={() => isSidebarCollapsed = !isSidebarCollapsed}
+                    onclick={toggleSidebarCollapsed}
                     class="rounded-xl p-2 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 dark:text-slate-400 transition-colors"
                 >
                     <Menu class="h-5 w-5" />

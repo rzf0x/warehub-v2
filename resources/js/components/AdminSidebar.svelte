@@ -40,12 +40,55 @@
 
     let { isCollapsed = false }: { isCollapsed?: boolean } = $props();
 
-    let userManagementOpen = $state(true);
-    let warehouseMenuOpen = $state(true);
-    let mutationsMenuOpen = $state(true);
-    let financeMenuOpen = $state(true);
-    let dataCleaningMenuOpen = $state(true);
-    let settingsMenuOpen = $state(true);
+    const SIDEBAR_SECTIONS_KEY = 'warehub:sidebar-sections';
+
+    interface SidebarSectionsState {
+        userManagement: boolean;
+        warehouse: boolean;
+        mutations: boolean;
+        finance: boolean;
+        dataCleaning: boolean;
+        settings: boolean;
+    }
+
+    const DEFAULT_SECTIONS: SidebarSectionsState = {
+        userManagement: true,
+        warehouse: true,
+        mutations: true,
+        finance: true,
+        dataCleaning: true,
+        settings: true,
+    };
+
+    function readSidebarSections(): SidebarSectionsState {
+        if (typeof window === 'undefined') return { ...DEFAULT_SECTIONS };
+        try {
+            const raw = window.localStorage.getItem(SIDEBAR_SECTIONS_KEY);
+            if (!raw) return { ...DEFAULT_SECTIONS };
+            const parsed = JSON.parse(raw) as Partial<SidebarSectionsState>;
+            return {
+                userManagement: typeof parsed.userManagement === 'boolean' ? parsed.userManagement : true,
+                warehouse: typeof parsed.warehouse === 'boolean' ? parsed.warehouse : true,
+                mutations: typeof parsed.mutations === 'boolean' ? parsed.mutations : true,
+                finance: typeof parsed.finance === 'boolean' ? parsed.finance : true,
+                dataCleaning: typeof parsed.dataCleaning === 'boolean' ? parsed.dataCleaning : true,
+                settings: typeof parsed.settings === 'boolean' ? parsed.settings : true,
+            };
+        } catch {
+            return { ...DEFAULT_SECTIONS };
+        }
+    }
+
+    let sections = $state<SidebarSectionsState>(readSidebarSections());
+
+    function toggleSection(key: keyof SidebarSectionsState) {
+        sections[key] = !sections[key];
+        try {
+            window.localStorage.setItem(SIDEBAR_SECTIONS_KEY, JSON.stringify(sections));
+        } catch {
+            // Ignore storage errors
+        }
+    }
 
     const pageState = usePage();
     let currentUrl = $derived(pageState.url);
@@ -97,19 +140,19 @@
         <div class="pt-4">
             {#if !isCollapsed}
                 <button
-                    onclick={() => (userManagementOpen = !userManagementOpen)}
+                    onclick={() => toggleSection('userManagement')}
                     class="flex w-full items-center justify-between px-3 py-2 text-xs font-semibold uppercase tracking-wider text-slate-500 hover:text-slate-300 transition-colors"
                 >
                     <span>Manajemen User</span>
                     <ChevronDown
-                        class="h-4 w-4 transition-transform duration-200 {userManagementOpen
+                        class="h-4 w-4 transition-transform duration-200 {sections.userManagement
                             ? 'rotate-180'
                             : ''}"
                     />
                 </button>
             {/if}
 
-            {#if userManagementOpen || isCollapsed}
+            {#if sections.userManagement || isCollapsed}
                 <div class="space-y-1 mt-1">
                     <!-- Users -->
                     <Link
@@ -204,19 +247,19 @@
         <div class="pt-4">
             {#if !isCollapsed}
                 <button
-                    onclick={() => (warehouseMenuOpen = !warehouseMenuOpen)}
+                    onclick={() => toggleSection('warehouse')}
                     class="flex w-full items-center justify-between px-3 py-2 text-xs font-semibold uppercase tracking-wider text-slate-500 hover:text-slate-300 transition-colors"
                 >
                     <span>Gudang & Katalog</span>
                     <ChevronDown
-                        class="h-4 w-4 transition-transform duration-200 {warehouseMenuOpen
+                        class="h-4 w-4 transition-transform duration-200 {sections.warehouse
                             ? 'rotate-180'
                             : ''}"
                     />
                 </button>
             {/if}
 
-            {#if warehouseMenuOpen || isCollapsed}
+            {#if sections.warehouse || isCollapsed}
                 <div class="space-y-1 mt-1">
                     <!-- Katalog Produk -->
                     <Link
@@ -354,19 +397,19 @@
         <div class="pt-4 pb-8">
             {#if !isCollapsed}
                 <button
-                    onclick={() => (mutationsMenuOpen = !mutationsMenuOpen)}
+                    onclick={() => toggleSection('mutations')}
                     class="flex w-full items-center justify-between px-3 py-2 text-xs font-semibold uppercase tracking-wider text-slate-500 hover:text-slate-300 transition-colors"
                 >
                     <span>Mutasi Stok & Opname</span>
                     <ChevronDown
-                        class="h-4 w-4 transition-transform duration-200 {mutationsMenuOpen
+                        class="h-4 w-4 transition-transform duration-200 {sections.mutations
                             ? 'rotate-180'
                             : ''}"
                     />
                 </button>
             {/if}
 
-            {#if mutationsMenuOpen || isCollapsed}
+            {#if sections.mutations || isCollapsed}
                 <div class="space-y-1 mt-1">
                     <!-- Realtime Stocks -->
                     <Link
@@ -449,19 +492,19 @@
         <div class="pt-4">
             {#if !isCollapsed}
                 <button
-                    onclick={() => (financeMenuOpen = !financeMenuOpen)}
+                    onclick={() => toggleSection('finance')}
                     class="flex w-full items-center justify-between px-3 py-2 text-xs font-semibold uppercase tracking-wider text-slate-500 hover:text-slate-300 transition-colors"
                 >
                     <span>Keuangan & Laporan</span>
                     <ChevronDown
-                        class="h-4 w-4 transition-transform duration-200 {financeMenuOpen
+                        class="h-4 w-4 transition-transform duration-200 {sections.finance
                             ? 'rotate-180'
                             : ''}"
                     />
                 </button>
             {/if}
 
-            {#if financeMenuOpen || isCollapsed}
+            {#if sections.finance || isCollapsed}
                 <div class="space-y-1 mt-1">
                     <!-- Hutang Seller -->
                     <Link
@@ -554,19 +597,19 @@
         <div class="pt-4">
             {#if !isCollapsed}
                 <button
-                    onclick={() => (dataCleaningMenuOpen = !dataCleaningMenuOpen)}
+                    onclick={() => toggleSection('dataCleaning')}
                     class="flex w-full items-center justify-between px-3 py-2 text-xs font-semibold uppercase tracking-wider text-slate-500 hover:text-slate-300 transition-colors"
                 >
                     <span>Tools Data Cleaning</span>
                     <ChevronDown
-                        class="h-4 w-4 transition-transform duration-200 {dataCleaningMenuOpen
+                        class="h-4 w-4 transition-transform duration-200 {sections.dataCleaning
                             ? 'rotate-180'
                             : ''}"
                     />
                 </button>
             {/if}
 
-            {#if dataCleaningMenuOpen || isCollapsed}
+            {#if sections.dataCleaning || isCollapsed}
                 <div class="space-y-1 mt-1">
                     <!-- Cleaning Data Shopee -->
                     <Link
@@ -603,19 +646,19 @@
         <div class="pt-4 pb-8">
             {#if !isCollapsed}
                 <button
-                    onclick={() => (settingsMenuOpen = !settingsMenuOpen)}
+                    onclick={() => toggleSection('settings')}
                     class="flex w-full items-center justify-between px-3 py-2 text-xs font-semibold uppercase tracking-wider text-slate-500 hover:text-slate-300 transition-colors"
                 >
                     <span>Pengaturan Sistem</span>
                     <ChevronDown
-                        class="h-4 w-4 transition-transform duration-200 {settingsMenuOpen
+                        class="h-4 w-4 transition-transform duration-200 {sections.settings
                             ? 'rotate-180'
                             : ''}"
                     />
                 </button>
             {/if}
 
-            {#if settingsMenuOpen || isCollapsed}
+            {#if sections.settings || isCollapsed}
                 <div class="space-y-1 mt-1">
 
                     <!-- Database Backup -->
