@@ -36,6 +36,8 @@
         Video,
         TrendingUp,
         Landmark,
+        MonitorSmartphone,
+        HandHelping,
     } from "@lucide/svelte";
 
     let { isCollapsed = false }: { isCollapsed?: boolean } = $props();
@@ -46,6 +48,7 @@
         userManagement: boolean;
         warehouse: boolean;
         mutations: boolean;
+        officeInventory: boolean;
         finance: boolean;
         dataCleaning: boolean;
         settings: boolean;
@@ -55,6 +58,7 @@
         userManagement: true,
         warehouse: true,
         mutations: true,
+        officeInventory: true,
         finance: true,
         dataCleaning: true,
         settings: true,
@@ -70,6 +74,7 @@
                 userManagement: typeof parsed.userManagement === 'boolean' ? parsed.userManagement : true,
                 warehouse: typeof parsed.warehouse === 'boolean' ? parsed.warehouse : true,
                 mutations: typeof parsed.mutations === 'boolean' ? parsed.mutations : true,
+                officeInventory: typeof parsed.officeInventory === 'boolean' ? parsed.officeInventory : true,
                 finance: typeof parsed.finance === 'boolean' ? parsed.finance : true,
                 dataCleaning: typeof parsed.dataCleaning === 'boolean' ? parsed.dataCleaning : true,
                 settings: typeof parsed.settings === 'boolean' ? parsed.settings : true,
@@ -394,7 +399,7 @@
         </div>
 
         <!-- Mutasi Stok & Opname Section -->
-        <div class="pt-4 pb-8">
+        <div class="pt-4">
             {#if !isCollapsed}
                 <button
                     onclick={() => toggleSection('mutations')}
@@ -482,6 +487,55 @@
                         />
                         {#if !isCollapsed}
                             <span>Konfirmasi Barang</span>
+                        {/if}
+                    </Link>
+                </div>
+            {/if}
+        </div>
+
+        <!-- Inventaris Kantor & Peminjaman Seller Section -->
+        <div class="pt-4">
+            {#if !isCollapsed}
+                <button
+                    onclick={() => toggleSection('officeInventory')}
+                    class="flex w-full items-center justify-between px-3 py-2 text-xs font-semibold uppercase tracking-wider text-slate-500 hover:text-slate-300 transition-colors"
+                >
+                    <span>Inventaris Kantor</span>
+                    <ChevronDown
+                        class="h-4 w-4 transition-transform duration-200 {sections.officeInventory
+                            ? 'rotate-180'
+                            : ''}"
+                    />
+                </button>
+            {/if}
+
+            {#if sections.officeInventory || isCollapsed}
+                <div class="space-y-1 mt-1">
+                    <!-- Data Barang Kantor -->
+                    <Link
+                        href="/superadmin/office-inventory/assets"
+                        class="flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-all
+                        {isActive('/superadmin/office-inventory/assets')
+                            ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20'
+                            : 'hover:bg-slate-800/80 hover:text-white'}"
+                    >
+                        <MonitorSmartphone class="h-5 w-5 shrink-0 text-cyan-400" />
+                        {#if !isCollapsed}
+                            <span>Data Barang Kantor</span>
+                        {/if}
+                    </Link>
+
+                    <!-- Peminjaman Seller -->
+                    <Link
+                        href="/superadmin/office-inventory/loans"
+                        class="flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-all
+                        {isActive('/superadmin/office-inventory/loans')
+                            ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20'
+                            : 'hover:bg-slate-800/80 hover:text-white'}"
+                    >
+                        <HandHelping class="h-5 w-5 shrink-0 text-amber-400" />
+                        {#if !isCollapsed}
+                            <span>Peminjaman Seller</span>
                         {/if}
                     </Link>
                 </div>

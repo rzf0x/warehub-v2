@@ -24,10 +24,13 @@ use App\Http\Controllers\Superadmin\VariantTemplateController;
 use App\Http\Controllers\Superadmin\WarehouseController;
 
 use App\Http\Controllers\Superadmin\KonfirmasiBarangController;
+use App\Http\Controllers\Superadmin\OfficeAssetController;
+use App\Http\Controllers\Superadmin\OfficeAssetLoanController;
 use App\Http\Controllers\Superadmin\StockController;
 use App\Http\Controllers\Superadmin\StockInController;
 use App\Http\Controllers\Superadmin\StockOpnameController;
 use App\Http\Controllers\Superadmin\StockOutController;
+use App\Http\Controllers\Superadmin\StockOutSalaryEstimationController;
 
 Route::redirect('/', '/login')->name('home');
 
@@ -104,6 +107,8 @@ Route::middleware(['auth'])->group(function () {
             Route::get('stock-out/baju-celana', [StockOutController::class, 'bajuCelana'])->name('stock-out.baju-celana');
             Route::get('stock-out/chart', [StockOutController::class, 'chart'])->name('stock-out.chart');
             Route::get('stock-out/settlement', [StockOutController::class, 'settlement'])->name('stock-out.settlement');
+            Route::get('stock-out/estimasi-gaji', [StockOutSalaryEstimationController::class, 'index'])->name('stock-out.estimasi-gaji');
+            Route::post('stock-out/estimasi-gaji', [StockOutSalaryEstimationController::class, 'save'])->name('stock-out.estimasi-gaji.save');
             Route::get('stock-out/seller-detail/{seller}', [StockOutController::class, 'sellerDetail'])->name('stock-out.seller-detail');
             Route::get('stock-out/search-variants', [StockOutController::class, 'searchVariants'])->name('stock-out.search-variants');
             Route::get('stock-out/{stockOut}/pdf', [StockOutController::class, 'streamSuratJalan'])->name('stock-out.pdf');
@@ -147,6 +152,21 @@ Route::middleware(['auth'])->group(function () {
             Route::post('stocks/reconciliation/apply-opname', [StockController::class, 'applySellerOpname'])->name('stocks.reconciliation.apply-opname');
             Route::get('stocks/logs', [StockController::class, 'logs'])->name('stocks.logs');
             Route::get('stocks', [StockController::class, 'index'])->name('stocks.index');
+        });
+
+        // Inventaris Kantor & Peminjaman Seller
+        Route::prefix('office-inventory')->name('office-inventory.')->group(function () {
+            Route::get('assets', [OfficeAssetController::class, 'index'])->name('assets.index');
+            Route::post('assets', [OfficeAssetController::class, 'store'])->name('assets.store');
+            Route::match(['put', 'post'], 'assets/{asset}', [OfficeAssetController::class, 'update'])->name('assets.update');
+            Route::post('assets/{asset}/restore-damaged', [OfficeAssetController::class, 'restoreDamaged'])->name('assets.restore-damaged');
+            Route::delete('assets/{asset}', [OfficeAssetController::class, 'destroy'])->name('assets.destroy');
+
+            Route::get('loans', [OfficeAssetLoanController::class, 'index'])->name('loans.index');
+            Route::post('loans', [OfficeAssetLoanController::class, 'store'])->name('loans.store');
+            Route::post('loans/{loan}/return', [OfficeAssetLoanController::class, 'returnLoan'])->name('loans.return');
+            Route::get('loans/{loan}/pdf', [OfficeAssetLoanController::class, 'streamBeritaAcaraPdf'])->name('loans.pdf');
+            Route::delete('loans/{loan}', [OfficeAssetLoanController::class, 'destroy'])->name('loans.destroy');
         });
 
         // FASE 5: Finance & Reports

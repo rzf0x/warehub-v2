@@ -5,7 +5,7 @@
     import { 
         ArrowUpRight, Search, Plus, Trash2, Printer, BarChart3, Calculator, 
         FileText, Store, Package, DollarSign, Wallet, Sparkles, User, Calendar,
-        Edit2, Shirt, Eye
+        Edit2, Shirt, Eye, Coins
     } from '@lucide/svelte';
 
     interface Item {
@@ -243,6 +243,14 @@
             >
                 <Calculator class="h-4 w-4 text-emerald-500" />
                 Analisis Toko
+            </Link>
+
+            <Link
+                href={`/superadmin/warehouse/stock-out/estimasi-gaji?period_id=${periodId}&warehouse_id=${warehouseId}&store_id=${storeId}&user_id=${userId}&search=${encodeURIComponent(search)}`}
+                class="inline-flex items-center gap-2 rounded-xl border border-violet-200 dark:border-violet-900/60 bg-violet-50/80 dark:bg-violet-950/40 px-3.5 py-2 text-xs font-semibold text-violet-700 dark:text-violet-300 hover:bg-violet-100 dark:hover:bg-violet-900/60 transition-colors shadow-xs"
+            >
+                <Coins class="h-4 w-4 text-violet-600 dark:text-violet-400" />
+                Estimasi Gaji
             </Link>
 
             <a
