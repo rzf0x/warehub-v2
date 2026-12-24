@@ -89,4 +89,16 @@ class SettingsController extends Controller
     {
         return Inertia::render('Superadmin/Settings/WikiGuide');
     }
+
+    public function changelog(Request $request)
+    {
+        return Inertia::render('Superadmin/Settings/Changelog', [
+            'changelog' => [
+                'app_name' => config('changelog.app_name', 'Warehub v2'),
+                'current_version' => config('changelog.current_version', 'v2.9.0'),
+                'last_updated' => config('changelog.last_updated', date('Y-m-d')),
+                'entries' => config('changelog.entries', []),
+            ],
+        ]);
+    }
 }

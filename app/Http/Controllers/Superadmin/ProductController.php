@@ -14,6 +14,8 @@ use App\Services\VariantPricePropagationService;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 
 class ProductController extends Controller
@@ -28,15 +30,19 @@ class ProductController extends Controller
         $sellerId = $request->input('seller_id');
         $brandId = $request->input('brand_id');
 
+        $hasBarcodeColumn = ProductVariant::hasColumn('barcode');
+
         $products = Product::query()
             ->with(['seller', 'brand', 'category', 'konveksi', 'variants'])
-            ->when($search, function ($query, $s) {
-                $query->where(function ($sub) use ($s) {
+            ->when($search, function ($query, $s) use ($hasBarcodeColumn) {
+                $query->where(function ($sub) use ($s, $hasBarcodeColumn) {
                     $sub->where('product_name', 'like', "%{$s}%")
                         ->orWhere('sku', 'like', "%{$s}%")
-                        ->orWhereHas('variants', function ($vq) use ($s) {
-                            $vq->where('sku', 'like', "%{$s}%")
-                                ->orWhere('barcode', 'like', "%{$s}%");
+                        ->orWhereHas('variants', function ($vq) use ($s, $hasBarcodeColumn) {
+                            $vq->where('sku', 'like', "%{$s}%");
+                            if ($hasBarcodeColumn) {
+                                $vq->orWhere('barcode', 'like', "%{$s}%");
+                            }
                         });
                 });
             })
@@ -63,13 +69,17 @@ class ProductController extends Controller
 
     public function create(Request $request)
     {
+        $variantTemplates = (Schema::hasTable('variant_templates') && Schema::hasTable('variant_template_items'))
+            ? VariantTemplate::with('items')->get()
+            : collect();
+
         return Inertia::render('Superadmin/Warehouse/Products/ProductForm', [
             'product' => null,
             'sellers' => Seller::active()->select('id', 'seller_name')->get(),
             'brands' => Brand::select('id', 'name')->get(),
             'categories' => Category::select('id', 'name')->get(),
             'konveksis' => Konveksi::active()->select('id', 'name')->get(),
-            'variantTemplates' => VariantTemplate::with('items')->get(),
+            'variantTemplates' => $variantTemplates,
             'prefill' => [
                 'sku' => $request->query('sku', ''),
                 'product_name' => $request->query('name', ''),
@@ -81,24 +91,12 @@ class ProductController extends Controller
 
     public function store(Request $request)
     {
-        $validated = $request->validate([
-            'seller_id' => ['required', 'exists:sellers,id'],
-            'brand_id' => ['nullable', 'exists:brands,id'],
-            'category_id' => ['nullable', 'exists:categories,id'],
-            'konveksi_id' => ['nullable', 'exists:konveksis,id'],
-            'product_name' => ['required', 'string', 'max:255'],
-            'sku' => ['required', 'string', 'max:100', 'unique:products,sku'],
-            'product_type' => ['required', 'string', 'in:single,bundle'],
-            'variants' => ['required', 'array', 'min:1'],
-            'variants.*.sku' => ['required', 'string', 'max:100', 'unique:product_variants,sku'],
-            'variants.*.size' => ['required', 'string', 'max:50'],
-            'variants.*.color' => ['required', 'string', 'max:50'],
-            'variants.*.price' => ['required', 'numeric', 'min:0'],
-            'variants.*.selling_price' => ['required', 'numeric', 'min:0'],
-            'variants.*.barcode' => ['nullable', 'string', 'max:100'],
-        ]);
+        $hasSellingPrice = ProductVariant::hasColumn('selling_price');
+        $hasBarcode = ProductVariant::hasColumn('barcode');
 
-        DB::transaction(function () use ($validated) {
+        $validated = $this->validateProductPayload($request, $hasSellingPrice, $hasBarcode);
+
+        DB::transaction(function () use ($validated, $hasSellingPrice, $hasBarcode) {
             $product = Product::create([
                 'seller_id' => $validated['seller_id'],
                 'brand_id' => $validated['brand_id'] ?? null,
@@ -110,19 +108,27 @@ class ProductController extends Controller
             ]);
 
             foreach ($validated['variants'] as $vData) {
-                ProductVariant::create([
+                $payload = [
                     'product_id' => $product->id,
                     'sku' => $vData['sku'],
                     'size' => $vData['size'],
                     'color' => $vData['color'],
                     'price' => $vData['price'],
-                    'selling_price' => $vData['selling_price'],
-                    'barcode' => $vData['barcode'] ?? null,
-                ]);
+                ];
+
+                if ($hasSellingPrice) {
+                    $payload['selling_price'] = $vData['selling_price'] ?? 0;
+                }
+
+                if ($hasBarcode) {
+                    $payload['barcode'] = $vData['barcode'] ?? null;
+                }
+
+                ProductVariant::create($payload);
             }
         });
 
-        return redirect()->route('superadmin.warehouse.products.index')->with('success', 'Produk & Varian berhasil dibuat.');
+        return redirect()->route('superadmin.warehouse.products.index')->with('success', 'Product berhasil di tambahkan');
     }
 
     public function edit(Product $product)
@@ -157,25 +163,12 @@ class ProductController extends Controller
 
     public function update(Request $request, Product $product)
     {
-        $validated = $request->validate([
-            'seller_id' => ['required', 'exists:sellers,id'],
-            'brand_id' => ['nullable', 'exists:brands,id'],
-            'category_id' => ['nullable', 'exists:categories,id'],
-            'konveksi_id' => ['nullable', 'exists:konveksis,id'],
-            'product_name' => ['required', 'string', 'max:255'],
-            'sku' => ['required', 'string', 'max:100', 'unique:products,sku,'.$product->id],
-            'product_type' => ['required', 'string', 'in:single,bundle'],
-            'variants' => ['required', 'array', 'min:1'],
-            'variants.*.id' => ['nullable', 'integer', 'exists:product_variants,id'],
-            'variants.*.sku' => ['required', 'string', 'max:100'],
-            'variants.*.size' => ['required', 'string', 'max:50'],
-            'variants.*.color' => ['required', 'string', 'max:50'],
-            'variants.*.price' => ['required', 'numeric', 'min:0'],
-            'variants.*.selling_price' => ['required', 'numeric', 'min:0'],
-            'variants.*.barcode' => ['nullable', 'string', 'max:100'],
-        ]);
+        $hasSellingPrice = ProductVariant::hasColumn('selling_price');
+        $hasBarcode = ProductVariant::hasColumn('barcode');
 
-        DB::transaction(function () use ($product, $validated) {
+        $validated = $this->validateProductPayload($request, $hasSellingPrice, $hasBarcode, $product);
+
+        DB::transaction(function () use ($product, $validated, $hasSellingPrice, $hasBarcode) {
             $product->update([
                 'seller_id' => $validated['seller_id'],
                 'brand_id' => $validated['brand_id'] ?? null,
@@ -190,20 +183,28 @@ class ProductController extends Controller
             $keptIds = [];
 
             foreach ($validated['variants'] as $vData) {
+                $payload = [
+                    'sku' => $vData['sku'],
+                    'size' => $vData['size'],
+                    'color' => $vData['color'],
+                    'price' => $vData['price'],
+                ];
+
+                if ($hasSellingPrice) {
+                    $payload['selling_price'] = $vData['selling_price'] ?? 0;
+                }
+
+                if ($hasBarcode) {
+                    $payload['barcode'] = $vData['barcode'] ?? null;
+                }
+
                 if (!empty($vData['id'])) {
                     $variant = ProductVariant::find($vData['id']);
                     if ($variant) {
                         $oldPrice = (float) $variant->price;
-                        $oldSellingPrice = (float) $variant->selling_price;
+                        $oldSellingPrice = $hasSellingPrice ? (float) ($variant->selling_price ?? 0) : 0.0;
 
-                        $variant->update([
-                            'sku' => $vData['sku'],
-                            'size' => $vData['size'],
-                            'color' => $vData['color'],
-                            'price' => $vData['price'],
-                            'selling_price' => $vData['selling_price'],
-                            'barcode' => $vData['barcode'] ?? null,
-                        ]);
+                        $variant->update($payload);
 
                         $this->pricePropagationService->propagatePriceChange($variant, $oldPrice, $oldSellingPrice);
                         $keptIds[] = $variant->id;
@@ -211,12 +212,7 @@ class ProductController extends Controller
                 } else {
                     $newVariant = ProductVariant::create([
                         'product_id' => $product->id,
-                        'sku' => $vData['sku'],
-                        'size' => $vData['size'],
-                        'color' => $vData['color'],
-                        'price' => $vData['price'],
-                        'selling_price' => $vData['selling_price'],
-                        'barcode' => $vData['barcode'] ?? null,
+                        ...$payload,
                     ]);
                     $keptIds[] = $newVariant->id;
                 }
@@ -240,6 +236,157 @@ class ProductController extends Controller
         });
 
         return redirect()->back()->with('success', 'Produk berhasil dihapus.');
+    }
+
+    /**
+     * Validate product payload with Indonesian messages and seller-scoped duplicate checks.
+     *
+     * @return array<string, mixed>
+     */
+    protected function validateProductPayload(
+        Request $request,
+        bool $hasSellingPrice,
+        bool $hasBarcode,
+        ?Product $ignoreProduct = null
+    ): array {
+        $messages = [
+            'seller_id.required' => 'Seller (Mitra) wajib dipilih.',
+            'seller_id.exists' => 'Seller (Mitra) yang dipilih tidak ditemukan.',
+            'brand_id.exists' => 'Brand yang dipilih tidak ditemukan.',
+            'category_id.exists' => 'Kategori yang dipilih tidak ditemukan.',
+            'konveksi_id.exists' => 'Vendor Konveksi yang dipilih tidak ditemukan.',
+            'product_name.required' => 'Nama Produk wajib diisi.',
+            'product_name.max' => 'Nama Produk maksimal 255 karakter.',
+            'sku.required' => 'SKU Master Parent wajib diisi.',
+            'sku.max' => 'SKU Master Parent maksimal 100 karakter.',
+            'product_type.required' => 'Tipe Produk wajib diisi.',
+            'product_type.in' => 'Tipe Produk tidak valid.',
+            'variants.required' => 'Minimal harus ada 1 varian produk.',
+            'variants.min' => 'Minimal harus ada 1 varian produk.',
+            'variants.*.sku.required' => 'SKU Varian wajib diisi.',
+            'variants.*.sku.max' => 'SKU Varian maksimal 100 karakter.',
+            'variants.*.sku.distinct' => 'SKU Varian tidak boleh duplikat di dalam form.',
+            'variants.*.size.required' => 'Ukuran (Size) varian wajib diisi.',
+            'variants.*.color.required' => 'Warna (Color) varian wajib diisi.',
+            'variants.*.price.required' => 'HPP Modal varian wajib diisi.',
+            'variants.*.price.numeric' => 'HPP Modal varian harus berupa angka.',
+            'variants.*.price.min' => 'HPP Modal varian tidak boleh negatif.',
+            'variants.*.selling_price.required' => 'Harga Jual varian wajib diisi.',
+            'variants.*.selling_price.numeric' => 'Harga Jual varian harus berupa angka.',
+            'variants.*.selling_price.min' => 'Harga Jual varian tidak boleh negatif.',
+        ];
+
+        $attributes = [];
+        $rawVariants = $request->input('variants', []);
+        if (is_array($rawVariants)) {
+            foreach ($rawVariants as $idx => $row) {
+                $rowNo = $idx + 1;
+                $attributes["variants.{$idx}.sku"] = "SKU Varian (Baris #{$rowNo})";
+                $attributes["variants.{$idx}.size"] = "Ukuran Varian (Baris #{$rowNo})";
+                $attributes["variants.{$idx}.color"] = "Warna Varian (Baris #{$rowNo})";
+                $attributes["variants.{$idx}.price"] = "HPP Modal Varian (Baris #{$rowNo})";
+                $attributes["variants.{$idx}.selling_price"] = "Harga Jual Varian (Baris #{$rowNo})";
+                $attributes["variants.{$idx}.barcode"] = "Barcode Varian (Baris #{$rowNo})";
+            }
+        }
+
+        $rules = [
+            'seller_id' => ['required', 'exists:sellers,id'],
+            'brand_id' => ['nullable', 'exists:brands,id'],
+            'category_id' => ['nullable', 'exists:categories,id'],
+            'konveksi_id' => ['nullable', 'exists:konveksis,id'],
+            'product_name' => ['required', 'string', 'max:255'],
+            'sku' => ['required', 'string', 'max:100'],
+            'product_type' => ['required', 'string', 'in:single,bundle,personal,global'],
+            'variants' => ['required', 'array', 'min:1'],
+            'variants.*.sku' => ['required', 'string', 'max:100', 'distinct'],
+            'variants.*.size' => ['required', 'string', 'max:50'],
+            'variants.*.color' => ['required', 'string', 'max:50'],
+            'variants.*.price' => ['required', 'numeric', 'min:0'],
+            'variants.*.selling_price' => [$hasSellingPrice ? 'required' : 'nullable', 'numeric', 'min:0'],
+            'variants.*.barcode' => ['nullable', 'string', 'max:100'],
+        ];
+
+        if ($ignoreProduct) {
+            $rules['variants.*.id'] = ['nullable', 'integer', 'exists:product_variants,id'];
+        }
+
+        $validated = $request->validate($rules, $messages, $attributes);
+
+        $customErrors = [];
+
+        // Check master SKU uniqueness with clear context (product + seller/mitra)
+        $existingSkuProduct = Product::with('seller:id,seller_name')
+            ->whereRaw('LOWER(sku) = ?', [mb_strtolower(trim($validated['sku']))])
+            ->when($ignoreProduct, fn ($q) => $q->where('id', '!=', $ignoreProduct->id))
+            ->first();
+
+        if ($existingSkuProduct) {
+            $sellerName = $existingSkuProduct->seller?->seller_name ?? 'Mitra #'.$existingSkuProduct->seller_id;
+            $customErrors['sku'] = "SKU Master \"{$validated['sku']}\" sudah terdaftar pada produk \"{$existingSkuProduct->product_name}\" (Mitra: {$sellerName}). Gunakan SKU Master lain.";
+        }
+
+        // Check product name uniqueness per seller/mitra
+        $existingNameProduct = Product::query()
+            ->where('seller_id', $validated['seller_id'])
+            ->whereRaw('LOWER(product_name) = ?', [mb_strtolower(trim($validated['product_name']))])
+            ->when($ignoreProduct, fn ($q) => $q->where('id', '!=', $ignoreProduct->id))
+            ->first();
+
+        if ($existingNameProduct) {
+            $customErrors['product_name'] = "Nama Produk \"{$validated['product_name']}\" sudah ada untuk mitra ini (SKU: {$existingNameProduct->sku}). Pastikan nama produk unik per mitra.";
+        }
+
+        // Check variant SKU uniqueness in form & database with exact row number
+        $seenVariantSkus = [];
+        $normalizedSkus = [];
+        foreach ($validated['variants'] as $idx => $vData) {
+            $norm = mb_strtolower(trim((string) $vData['sku']));
+            if (isset($seenVariantSkus[$norm])) {
+                $firstRow = $seenVariantSkus[$norm] + 1;
+                $currentRow = $idx + 1;
+                $customErrors["variants.{$idx}.sku"] = "SKU Varian \"{$vData['sku']}\" pada Baris #{$currentRow} duplikat dengan Baris #{$firstRow}.";
+            } else {
+                $seenVariantSkus[$norm] = $idx;
+                $normalizedSkus[] = $norm;
+            }
+        }
+
+        if (! empty($normalizedSkus)) {
+            $existingVariants = ProductVariant::with(['product:id,seller_id,product_name', 'product.seller:id,seller_name'])
+                ->whereIn(DB::raw('LOWER(sku)'), array_unique($normalizedSkus))
+                ->get()
+                ->keyBy(fn (ProductVariant $v) => mb_strtolower(trim((string) $v->sku)));
+
+            foreach ($validated['variants'] as $idx => $vData) {
+                $key = "variants.{$idx}.sku";
+                if (isset($customErrors[$key])) {
+                    continue;
+                }
+
+                $norm = mb_strtolower(trim((string) $vData['sku']));
+                $existingVariant = $existingVariants->get($norm);
+                if (! $existingVariant) {
+                    continue;
+                }
+
+                $currentVariantId = isset($vData['id']) ? (int) $vData['id'] : null;
+                if ($currentVariantId && $existingVariant->id === $currentVariantId) {
+                    continue;
+                }
+
+                $rowNo = $idx + 1;
+                $ownerProduct = $existingVariant->product?->product_name ?? 'Produk tidak diketahui';
+                $ownerSeller = $existingVariant->product?->seller?->seller_name ?? 'Mitra lain';
+                $customErrors[$key] = "SKU Varian \"{$vData['sku']}\" pada Baris #{$rowNo} sudah dipakai oleh produk \"{$ownerProduct}\" (Mitra: {$ownerSeller}).";
+            }
+        }
+
+        if (! empty($customErrors)) {
+            throw ValidationException::withMessages($customErrors);
+        }
+
+        return $validated;
     }
 
     public function exportPdf(Request $request)

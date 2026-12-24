@@ -1,7 +1,7 @@
 <script lang="ts">
     import AdminLayout from '@/layouts/AdminLayout.svelte';
     import Badge from '@/components/Badge.svelte';
-    import { router } from '@inertiajs/svelte';
+    import { router, Link } from '@inertiajs/svelte';
     import {
         Calendar,
         ArrowDownLeft,
@@ -19,7 +19,13 @@
         Sparkles,
         BarChart3,
         Building2,
-        Package
+        Package,
+        ListTodo,
+        CheckCircle2,
+        Circle,
+        Flame,
+        ExternalLink,
+        ArrowRight
     } from '@lucide/svelte';
 
     interface PeriodItem {
@@ -69,6 +75,20 @@
         est_profit: number;
     }
 
+    interface ReminderTask {
+        uuid: string;
+        title: string;
+        status: string;
+        priority: string;
+        due_date: string | null;
+        is_overdue: boolean;
+        is_due_today: boolean;
+        linked_url: string | null;
+        linked_label: string | null;
+        assignee_name: string | null;
+        starter_name: string | null;
+    }
+
     let {
         allPeriods = [],
         selectedPeriod = null,
@@ -86,6 +106,7 @@
         recentStockIns = [],
         recentStockOuts = [],
         financialCharts = [],
+        reminderTasks = [],
     }: {
         allPeriods?: PeriodItem[];
         selectedPeriod?: PeriodItem | null;
@@ -93,6 +114,7 @@
         recentStockIns?: StockInItem[];
         recentStockOuts?: StockOutItem[];
         financialCharts?: FinancialChart[];
+        reminderTasks?: ReminderTask[];
     } = $props();
 
     let currentPeriodId = $state(selectedPeriod?.id ?? (allPeriods[0]?.id ?? ''));
@@ -178,6 +200,82 @@
             </div>
         {/if}
     </div>
+
+    <!-- Smart Team To-Do & Reminder Strip -->
+    {#if reminderTasks.length > 0}
+        <div class="mb-7 rounded-2xl bg-white dark:bg-slate-900 border border-indigo-200/80 dark:border-indigo-900/60 p-4 shadow-xs">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <div class="flex items-center gap-2">
+                    <div class="flex h-7 w-7 items-center justify-center rounded-lg bg-amber-100 dark:bg-amber-950/70 text-amber-600 dark:text-amber-400">
+                        <ListTodo class="h-4 w-4" />
+                    </div>
+                    <h2 class="text-xs font-extrabold uppercase tracking-wider text-slate-800 dark:text-slate-100">
+                        Reminder Kerjaan Tim Aktif
+                    </h2>
+                </div>
+                <Link
+                    href="/superadmin/tasks"
+                    class="inline-flex items-center gap-1 text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:underline"
+                >
+                    <span>Buka Board To-Do</span>
+                    <ArrowRight class="h-3.5 w-3.5" />
+                </Link>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
+                {#each reminderTasks as rt (rt.uuid)}
+                    <div class="flex items-start justify-between gap-2 rounded-xl border p-2.5 text-xs {rt.is_overdue
+                        ? 'border-rose-200 bg-rose-50/50 dark:border-rose-900/60 dark:bg-rose-950/25'
+                        : 'border-slate-200/80 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/30'}">
+                        <div class="flex items-start gap-2 min-w-0">
+                            <button
+                                type="button"
+                                onclick={() => router.patch(`/superadmin/tasks/${rt.uuid}/status`, { status: 'done' }, { preserveScroll: true })}
+                                class="mt-0.5 text-slate-400 hover:text-emerald-600 shrink-0"
+                                title="Tandai Beres"
+                            >
+                                <Circle class="h-4 w-4" />
+                            </button>
+                            <div class="min-w-0">
+                                <div class="font-bold text-slate-800 dark:text-slate-100 truncate" title={rt.title}>{rt.title}</div>
+                                <div class="mt-1 flex flex-wrap items-center gap-1.5 text-[10px]">
+                                    {#if rt.priority === 'urgent'}
+                                        <span class="inline-flex items-center gap-0.5 rounded bg-rose-100 dark:bg-rose-950/70 px-1.5 py-0.2 font-extrabold text-rose-700 dark:text-rose-300">
+                                            <Flame class="h-2.5 w-2.5" /> URGENT
+                                        </span>
+                                    {/if}
+                                    {#if rt.status === 'in_progress'}
+                                        <span class="rounded bg-sky-100 dark:bg-sky-950/70 px-1.5 py-0.2 font-bold text-sky-700 dark:text-sky-300">
+                                            Digarap {rt.starter_name ?? 'Tim'}
+                                        </span>
+                                    {:else}
+                                        <span class="text-slate-500">
+                                            {rt.assignee_name ? `PIC: ${rt.assignee_name}` : 'Bareng'}
+                                        </span>
+                                    {/if}
+                                    {#if rt.is_overdue}
+                                        <span class="font-bold text-rose-600">• Terlambat</span>
+                                    {:else if rt.is_due_today}
+                                        <span class="font-bold text-amber-600">• Hari Ini</span>
+                                    {/if}
+                                </div>
+                            </div>
+                        </div>
+
+                        {#if rt.linked_url}
+                            <Link
+                                href={rt.linked_url}
+                                class="shrink-0 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 p-1.5 text-indigo-600 dark:text-indigo-300 hover:bg-indigo-100"
+                                title={rt.linked_label || 'Buka Halaman Terkait'}
+                            >
+                                <ExternalLink class="h-3.5 w-3.5" />
+                            </Link>
+                        {/if}
+                    </div>
+                {/each}
+            </div>
+        </div>
+    {/if}
 
     <!-- 4 Key Summary Metric Cards -->
     <div class="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4 mb-8">

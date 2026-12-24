@@ -1,8 +1,9 @@
 <script lang="ts">
     import AdminLayout from '@/layouts/AdminLayout.svelte';
     import Modal from '@/components/Modal.svelte';
-    import { router, Link } from '@inertiajs/svelte';
-    import { Package, Plus, Trash2, ArrowLeft, Save, Sparkles, AlertTriangle } from '@lucide/svelte';
+    import { router, Link, usePage } from '@inertiajs/svelte';
+    import { toast } from 'svelte-sonner';
+    import { Package, Plus, Trash2, ArrowLeft, Save, Sparkles, AlertTriangle, AlertCircle } from '@lucide/svelte';
 
     interface VariantInput {
         id?: number;
@@ -69,9 +70,56 @@
     } = $props();
 
     const isEdit = $derived(!!product);
+    const pageState = usePage();
 
     let selectedTemplateId = $state<string>('');
     let isSkuAlertModalOpen = $state(false);
+    let isSubmitting = $state(false);
+    let localErrors = $state<Record<string, string>>({});
+
+    const serverErrors = $derived((pageState.props.errors ?? {}) as Record<string, string>);
+    const errors = $derived({ ...serverErrors, ...localErrors });
+    const errorEntries = $derived(
+        Object.entries(errors).filter(([, msg]) => Boolean(msg))
+    );
+
+    function getFieldLabel(key: string): string {
+        const labels: Record<string, string> = {
+            seller_id: 'Seller (Mitra)',
+            brand_id: 'Brand Master',
+            category_id: 'Kategori',
+            konveksi_id: 'Vendor Konveksi',
+            product_name: 'Nama Produk',
+            sku: 'SKU Master Parent',
+            product_type: 'Tipe Produk',
+            variants: 'Daftar Varian',
+        };
+        if (labels[key]) return labels[key];
+
+        const variantMatch = key.match(/^variants\.(\d+)\.(.+)$/);
+        if (variantMatch) {
+            const rowNo = Number(variantMatch[1]) + 1;
+            const fieldMap: Record<string, string> = {
+                sku: 'SKU Varian',
+                size: 'Ukuran',
+                color: 'Warna',
+                price: 'HPP Modal',
+                selling_price: 'Harga Jual',
+                barcode: 'Barcode',
+            };
+            return `Varian Baris #${rowNo} (${fieldMap[variantMatch[2]] ?? variantMatch[2]})`;
+        }
+
+        return key;
+    }
+
+    function clearFieldError(key: string) {
+        if (key in localErrors) {
+            const next = { ...localErrors };
+            delete next[key];
+            localErrors = next;
+        }
+    }
 
     const initialVariants: VariantInput[] = product?.variants?.length
         ? product.variants.map((v) => ({ ...v }))
@@ -160,10 +208,30 @@
     }
 
     function handleSubmit() {
+        if (isSubmitting) return;
+
+        isSubmitting = true;
+        localErrors = {};
+
+        const options = {
+            preserveScroll: true,
+            onError: (errs: Record<string, string>) => {
+                localErrors = errs;
+                const count = Object.keys(errs).length;
+                toast.error(`Gagal menyimpan produk. Terdapat ${count} data yang perlu diperbaiki.`);
+                if (typeof window !== 'undefined') {
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                }
+            },
+            onFinish: () => {
+                isSubmitting = false;
+            },
+        };
+
         if (isEdit && product) {
-            router.put(`/superadmin/warehouse/products/${product.id}`, form);
+            router.put(`/superadmin/warehouse/products/${product.id}`, form, options);
         } else {
-            router.post('/superadmin/warehouse/products', form);
+            router.post('/superadmin/warehouse/products', form, options);
         }
     }
 </script>
@@ -192,12 +260,39 @@
 
         <button
             onclick={handleSubmit}
-            class="inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-6 py-2.5 text-sm font-semibold text-white shadow-lg shadow-indigo-600/30 hover:bg-indigo-700 transition-colors"
+            disabled={isSubmitting}
+            class="inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-6 py-2.5 text-sm font-semibold text-white shadow-lg shadow-indigo-600/30 hover:bg-indigo-700 disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
         >
             <Save class="h-4 w-4" />
-            {isEdit ? 'Simpan Perubahan' : 'Simpan Produk Baru'}
+            {isSubmitting ? 'Menyimpan...' : isEdit ? 'Simpan Perubahan' : 'Simpan Produk Baru'}
         </button>
     </div>
+
+    {#if errorEntries.length > 0}
+        <div
+            role="alert"
+            class="mb-6 rounded-2xl border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/40 p-5 text-rose-800 dark:text-rose-200 shadow-xs"
+        >
+            <div class="flex items-start gap-3">
+                <AlertCircle class="h-5 w-5 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                <div class="space-y-2 flex-1">
+                    <div>
+                        <h3 class="text-sm font-bold">Gagal menyimpan produk — periksa {errorEntries.length} kesalahan berikut:</h3>
+                        <p class="text-xs text-rose-700/80 dark:text-rose-300/80 mt-0.5">
+                            Field yang bermasalah juga ditandai merah di bawah ini.
+                        </p>
+                    </div>
+                    <ul class="list-disc pl-5 space-y-1 text-xs">
+                        {#each errorEntries as [key, msg]}
+                            <li>
+                                <span class="font-semibold">{getFieldLabel(key)}:</span> {msg}
+                            </li>
+                        {/each}
+                    </ul>
+                </div>
+            </div>
+        </div>
+    {/if}
 
     <form onsubmit={(e) => { e.preventDefault(); handleSubmit(); }} class="space-y-8">
         <!-- Master Product Card -->
@@ -209,39 +304,54 @@
                 <div>
                     <label for="seller_id" class="block text-xs font-semibold uppercase text-slate-500 mb-1.5">Seller (Pemilik)</label>
                     <select
+                        id="seller_id"
                         bind:value={form.seller_id}
+                        onchange={() => clearFieldError('seller_id')}
                         required
-                        class="w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-4 py-2.5 text-sm text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-indigo-500"
+                        class="w-full rounded-xl border {errors.seller_id ? 'border-rose-500 focus:ring-rose-500' : 'border-slate-200 dark:border-slate-800 focus:ring-indigo-500'} bg-slate-50 dark:bg-slate-950 px-4 py-2.5 text-sm text-slate-800 dark:text-slate-100 focus:ring-2"
                     >
                         <option value="">Pilih Seller</option>
                         {#each sellers as s}
                             <option value={s.id}>{s.seller_name || s.name || `Seller #${s.id}`}</option>
                         {/each}
                     </select>
+                    {#if errors.seller_id}
+                        <p class="mt-1.5 text-xs font-medium text-rose-600 dark:text-rose-400">{errors.seller_id}</p>
+                    {/if}
                 </div>
 
                 <!-- Product Name -->
                 <div>
                     <label for="product_name" class="block text-xs font-semibold uppercase text-slate-500 mb-1.5">Nama Produk</label>
                     <input
+                        id="product_name"
                         type="text"
                         bind:value={form.product_name}
+                        oninput={() => clearFieldError('product_name')}
                         required
                         placeholder="Contoh: Kaos Polos Cotton Combed 30s"
-                        class="w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-4 py-2.5 text-sm text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-indigo-500"
+                        class="w-full rounded-xl border {errors.product_name ? 'border-rose-500 focus:ring-rose-500' : 'border-slate-200 dark:border-slate-800 focus:ring-indigo-500'} bg-slate-50 dark:bg-slate-950 px-4 py-2.5 text-sm text-slate-800 dark:text-slate-100 focus:ring-2"
                     />
+                    {#if errors.product_name}
+                        <p class="mt-1.5 text-xs font-medium text-rose-600 dark:text-rose-400">{errors.product_name}</p>
+                    {/if}
                 </div>
 
                 <!-- Master SKU -->
                 <div>
                     <label for="sku" class="block text-xs font-semibold uppercase text-slate-500 mb-1.5">SKU Master Parent</label>
                     <input
+                        id="sku"
                         type="text"
                         bind:value={form.sku}
+                        oninput={() => clearFieldError('sku')}
                         required
                         placeholder="Contoh: KKA27"
-                        class="w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-4 py-2.5 text-sm text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-indigo-500 font-mono"
+                        class="w-full rounded-xl border {errors.sku ? 'border-rose-500 focus:ring-rose-500' : 'border-slate-200 dark:border-slate-800 focus:ring-indigo-500'} bg-slate-50 dark:bg-slate-950 px-4 py-2.5 text-sm text-slate-800 dark:text-slate-100 focus:ring-2 font-mono"
                     />
+                    {#if errors.sku}
+                        <p class="mt-1.5 text-xs font-medium text-rose-600 dark:text-rose-400">{errors.sku}</p>
+                    {/if}
                 </div>
 
                 <!-- Brand -->
@@ -332,6 +442,7 @@
                 <table class="w-full text-left text-sm text-slate-600 dark:text-slate-400">
                     <thead class="bg-slate-50 dark:bg-slate-800/50 text-xs uppercase font-semibold text-slate-500 dark:text-slate-400 border-b border-slate-100 dark:border-slate-800">
                         <tr>
+                            <th class="px-3 py-3 text-center w-10">#</th>
                             <th class="px-4 py-3">SKU Varian</th>
                             <th class="px-4 py-3">Ukuran (Size)</th>
                             <th class="px-4 py-3">Warna (Color)</th>
@@ -343,33 +454,56 @@
                     </thead>
                     <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
                         {#each form.variants as v, idx}
-                            <tr>
-                                <td class="px-3 py-2">
+                            {@const rowHasError = Boolean(
+                                errors[`variants.${idx}.sku`] ||
+                                errors[`variants.${idx}.size`] ||
+                                errors[`variants.${idx}.color`] ||
+                                errors[`variants.${idx}.price`] ||
+                                errors[`variants.${idx}.selling_price`] ||
+                                errors[`variants.${idx}.barcode`]
+                            )}
+                            <tr class={rowHasError ? 'bg-rose-50/60 dark:bg-rose-950/20' : ''}>
+                                <td class="px-3 py-2 text-center text-xs font-semibold {rowHasError ? 'text-rose-600 dark:text-rose-400' : 'text-slate-400'}">
+                                    {idx + 1}
+                                </td>
+                                <td class="px-3 py-2 align-top">
                                     <input
                                         type="text"
                                         bind:value={v.sku}
+                                        oninput={() => clearFieldError(`variants.${idx}.sku`)}
                                         required
                                         placeholder="KKA27-M"
-                                        class="w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs font-mono text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-indigo-500"
+                                        class="w-full rounded-xl border {errors[`variants.${idx}.sku`] ? 'border-rose-500 focus:ring-rose-500' : 'border-slate-200 dark:border-slate-800 focus:ring-indigo-500'} bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs font-mono text-slate-800 dark:text-slate-100 focus:ring-2"
                                     />
+                                    {#if errors[`variants.${idx}.sku`]}
+                                        <p class="mt-1 text-[11px] font-medium text-rose-600 dark:text-rose-400 leading-snug">{errors[`variants.${idx}.sku`]}</p>
+                                    {/if}
                                 </td>
-                                <td class="px-3 py-2">
+                                <td class="px-3 py-2 align-top">
                                     <input
                                         type="text"
                                         bind:value={v.size}
+                                        oninput={() => clearFieldError(`variants.${idx}.size`)}
                                         required
                                         placeholder="M"
-                                        class="w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-indigo-500"
+                                        class="w-full rounded-xl border {errors[`variants.${idx}.size`] ? 'border-rose-500 focus:ring-rose-500' : 'border-slate-200 dark:border-slate-800 focus:ring-indigo-500'} bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs text-slate-800 dark:text-slate-100 focus:ring-2"
                                     />
+                                    {#if errors[`variants.${idx}.size`]}
+                                        <p class="mt-1 text-[11px] font-medium text-rose-600 dark:text-rose-400">{errors[`variants.${idx}.size`]}</p>
+                                    {/if}
                                 </td>
-                                <td class="px-3 py-2">
+                                <td class="px-3 py-2 align-top">
                                     <input
                                         type="text"
                                         bind:value={v.color}
+                                        oninput={() => clearFieldError(`variants.${idx}.color`)}
                                         required
                                         placeholder="HITAM"
-                                        class="w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-indigo-500"
+                                        class="w-full rounded-xl border {errors[`variants.${idx}.color`] ? 'border-rose-500 focus:ring-rose-500' : 'border-slate-200 dark:border-slate-800 focus:ring-indigo-500'} bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs text-slate-800 dark:text-slate-100 focus:ring-2"
                                     />
+                                    {#if errors[`variants.${idx}.color`]}
+                                        <p class="mt-1 text-[11px] font-medium text-rose-600 dark:text-rose-400">{errors[`variants.${idx}.color`]}</p>
+                                    {/if}
                                 </td>
                                 <td class="px-3 py-2 min-w-[130px]">
                                     <div class="relative rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 focus-within:ring-2 focus-within:ring-indigo-500 overflow-hidden">

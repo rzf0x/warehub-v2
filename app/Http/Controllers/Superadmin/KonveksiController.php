@@ -15,12 +15,13 @@ class KonveksiController extends Controller
         $search = trim((string) $request->input('search', ''));
         $status = (string) $request->input('status', 'all');
         $hasIsActive = Konveksi::hasIsActiveColumn();
+        $phoneCol = Konveksi::getPhoneColumn();
 
         $konveksis = Konveksi::query()
-            ->when($search !== '', function ($query) use ($search) {
-                $query->where(function ($q) use ($search) {
+            ->when($search !== '', function ($query) use ($search, $phoneCol) {
+                $query->where(function ($q) use ($search, $phoneCol) {
                     $q->where('name', 'like', "%{$search}%")
-                        ->orWhere('phone', 'like', "%{$search}%")
+                        ->orWhere($phoneCol, 'like', "%{$search}%")
                         ->orWhere('address', 'like', "%{$search}%");
                 });
             })
@@ -59,7 +60,7 @@ class KonveksiController extends Controller
 
         $payload = [
             'name' => $validated['name'],
-            'phone' => $validated['phone'] ?? null,
+            Konveksi::getPhoneColumn() => $validated['phone'] ?? null,
             'address' => $validated['address'] ?? null,
         ];
 
@@ -83,7 +84,7 @@ class KonveksiController extends Controller
 
         $payload = [
             'name' => $validated['name'],
-            'phone' => $validated['phone'] ?? null,
+            Konveksi::getPhoneColumn() => $validated['phone'] ?? null,
             'address' => $validated['address'] ?? null,
         ];
 

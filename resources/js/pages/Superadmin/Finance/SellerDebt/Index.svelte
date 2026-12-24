@@ -1,7 +1,7 @@
 <script lang="ts">
     import AdminLayout from '@/layouts/AdminLayout.svelte';
     import { router, Link } from '@inertiajs/svelte';
-    import { Wallet, Search, Plus, Eye, BarChart3, Calculator, DollarSign, UserCheck, ArrowUpRight, ArrowDownLeft } from '@lucide/svelte';
+    import { Wallet, Search, Plus, Eye, BarChart3, Calculator, DollarSign, UserCheck, ArrowUpRight, ArrowDownLeft, Printer } from '@lucide/svelte';
 
     interface SellerDebtItem {
         id: number;
@@ -32,6 +32,14 @@
 
     let search = $state(filters.search ?? '');
     let periodId = $state(filters.period_id ?? '');
+
+    let konveksiReportUrl = $derived.by(() => {
+        const params = new URLSearchParams();
+        if (periodId) params.set('period_id', String(periodId));
+        if (search) params.set('search', search);
+        const qs = params.toString();
+        return `/superadmin/finance/seller-debt/konveksi-report${qs ? `?${qs}` : ''}`;
+    });
 
     let isAdjustmentModalOpen = $state(false);
     let selectedSellerId = $state<number | string>('');
@@ -81,6 +89,14 @@
         </div>
 
         <div class="flex flex-wrap items-center gap-2">
+            <Link
+                href={konveksiReportUrl}
+                class="inline-flex items-center gap-2 rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/40 px-3.5 py-2.5 text-sm font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-900/50 transition-colors shadow-xs"
+            >
+                <Printer class="h-4 w-4" />
+                PDF Hutang per Konveksi
+            </Link>
+
             <Link
                 href="/superadmin/finance/seller-debt/chart"
                 class="inline-flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3.5 py-2.5 text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors shadow-xs"

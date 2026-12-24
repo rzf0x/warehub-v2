@@ -1,5 +1,6 @@
 <script lang="ts">
     import { usePage, Link } from "@inertiajs/svelte";
+    import { taskBadgeState, type TaskBadgeSummary } from "@/lib/taskBadge.svelte";
     import {
         LayoutDashboard,
         Users,
@@ -31,6 +32,7 @@
         Database,
         Sparkles,
         BookOpen,
+        History,
         PieChart,
         FileCheck,
         Video,
@@ -38,6 +40,7 @@
         Landmark,
         MonitorSmartphone,
         HandHelping,
+        ListTodo,
     } from "@lucide/svelte";
 
     let { isCollapsed = false }: { isCollapsed?: boolean } = $props();
@@ -97,6 +100,14 @@
 
     const pageState = usePage();
     let currentUrl = $derived(pageState.url);
+    let activeReminder = $derived(
+        taskBadgeState.override ?? (pageState.props.taskReminder as TaskBadgeSummary | undefined)
+    );
+    let openTaskCount = $derived(Number(activeReminder?.actionable_count ?? 0));
+    let urgentTaskCount = $derived(
+        Number(activeReminder?.urgent_open_count ?? 0) +
+        Number(activeReminder?.overdue_or_today_count ?? 0)
+    );
 
     function isActive(path: string): boolean {
         return currentUrl.startsWith(path);
@@ -138,6 +149,27 @@
             <LayoutDashboard class="h-5 w-5 shrink-0" />
             {#if !isCollapsed}
                 <span>Dashboard</span>
+            {/if}
+        </Link>
+
+        <!-- To-Do & Reminder Tim -->
+        <Link
+            href="/superadmin/tasks"
+            class="flex items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-all
+            {isActive('/superadmin/tasks')
+                ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20'
+                : 'hover:bg-slate-800/80 hover:text-white'}"
+        >
+            <div class="flex items-center gap-3">
+                <ListTodo class="h-5 w-5 shrink-0 text-amber-400" />
+                {#if !isCollapsed}
+                    <span>To-Do & Reminder</span>
+                {/if}
+            </div>
+            {#if !isCollapsed && openTaskCount > 0}
+                <span class="rounded-full px-2 py-0.5 text-[10px] font-extrabold text-white {urgentTaskCount > 0 ? 'bg-rose-500' : 'bg-indigo-500'}">
+                    {openTaskCount}
+                </span>
             {/if}
         </Link>
 
@@ -768,6 +800,20 @@
                         <BookOpen class="h-5 w-5 shrink-0 text-yellow-400" />
                         {#if !isCollapsed}
                             <span>Wiki Guide & Manual</span>
+                        {/if}
+                    </Link>
+
+                    <!-- Changelog -->
+                    <Link
+                        href="/superadmin/settings/changelog"
+                        class="flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-all
+                        {isActive('/superadmin/settings/changelog')
+                            ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20'
+                            : 'hover:bg-slate-800/80 hover:text-white'}"
+                    >
+                        <History class="h-5 w-5 shrink-0 text-emerald-400" />
+                        {#if !isCollapsed}
+                            <span>Changelog Update</span>
                         {/if}
                     </Link>
                 </div>

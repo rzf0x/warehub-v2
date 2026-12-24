@@ -11,6 +11,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
 use Laravel\Fortify\Contracts\PasskeyUser;
 use Laravel\Fortify\PasskeyAuthenticatable;
 use Laravel\Fortify\TwoFactorAuthenticatable;
@@ -20,6 +22,8 @@ use Spatie\Permission\Traits\HasRoles;
  * @property int $id
  * @property string $name
  * @property string $email
+ * @property string|null $avatar
+ * @property-read string|null $avatar_url
  * @property Carbon|null $email_verified_at
  * @property string $password
  * @property string|null $two_factor_secret
@@ -29,12 +33,44 @@ use Spatie\Permission\Traits\HasRoles;
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  */
-#[Fillable(['name', 'email', 'password'])]
+#[Fillable(['name', 'email', 'password', 'avatar'])]
 #[Hidden(['password', 'two_factor_secret', 'two_factor_recovery_codes', 'remember_token'])]
 class User extends Authenticatable implements PasskeyUser
 {
     /** @use HasFactory<UserFactory> */
     use HasFactory, HasRoles, Notifiable, PasskeyAuthenticatable, TwoFactorAuthenticatable;
+
+    protected static ?bool $hasAvatarColumnCache = null;
+
+    protected $appends = ['avatar_url'];
+
+    public static function hasAvatarColumn(): bool
+    {
+        if (static::$hasAvatarColumnCache === null) {
+            try {
+                static::$hasAvatarColumnCache = Schema::hasColumn('users', 'avatar');
+            } catch (\Throwable) {
+                static::$hasAvatarColumnCache = false;
+            }
+        }
+
+        return static::$hasAvatarColumnCache;
+    }
+
+    public static function resetSchemaCache(): void
+    {
+        static::$hasAvatarColumnCache = null;
+    }
+
+    public function getAvatarUrlAttribute(): ?string
+    {
+        $avatar = $this->attributes['avatar'] ?? null;
+        if (! $avatar) {
+            return null;
+        }
+
+        return Storage::disk('public')->url($avatar);
+    }
 
     /**
      * Get the attributes that should be cast.

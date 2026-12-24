@@ -35,13 +35,13 @@
     const url = currentUrlState();
 </script>
 
-<div class="px-4 py-6">
+<div class="space-y-6">
     <Heading
         title="Settings"
         description="Manage your profile and account settings"
     />
 
-    <div class="flex flex-col lg:flex-row lg:space-x-12">
+    <div class="flex flex-col lg:flex-row lg:space-x-10 rounded-2xl bg-white dark:bg-slate-900 p-6 shadow-xs border border-slate-100 dark:border-slate-800">
         <aside class="w-full max-w-xl lg:w-48">
             <nav
                 class="flex flex-col space-y-1 space-x-0"

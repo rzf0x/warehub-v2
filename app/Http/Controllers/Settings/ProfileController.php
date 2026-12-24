@@ -5,10 +5,12 @@ namespace App\Http\Controllers\Settings;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Settings\ProfileDeleteRequest;
 use App\Http\Requests\Settings\ProfileUpdateRequest;
+use App\Models\User;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Storage;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -30,17 +32,42 @@ class ProfileController extends Controller
      */
     public function update(ProfileUpdateRequest $request): RedirectResponse
     {
-        $request->user()->fill($request->validated());
+        $user = $request->user();
+        $validated = $request->validated();
 
-        if ($request->user()->isDirty('email')) {
-            $request->user()->email_verified_at = null;
+        $user->fill([
+            'name' => $validated['name'],
+            'email' => $validated['email'],
+        ]);
+
+        if ($user->isDirty('email')) {
+            $user->email_verified_at = null;
         }
 
-        $request->user()->save();
+        if (User::hasAvatarColumn()) {
+            $disk = Storage::disk('public');
 
-        Inertia::flash('toast', ['type' => 'success', 'message' => __('Profile updated.')]);
+            if ($request->hasFile('avatar')) {
+                // Delete old photo before replacing with the new one
+                if ($user->avatar && $disk->exists($user->avatar)) {
+                    $disk->delete($user->avatar);
+                }
 
-        return to_route('profile.edit');
+                $user->avatar = $request->file('avatar')->store('avatars', 'public');
+            } elseif ($request->boolean('remove_avatar')) {
+                if ($user->avatar && $disk->exists($user->avatar)) {
+                    $disk->delete($user->avatar);
+                }
+
+                $user->avatar = null;
+            }
+        }
+
+        $user->save();
+
+        Inertia::flash('toast', ['type' => 'success', 'message' => 'Profil berhasil diperbarui.']);
+
+        return to_route('profile.edit')->with('success', 'Profil berhasil diperbarui.');
     }
 
     /**
@@ -51,6 +78,10 @@ class ProfileController extends Controller
         $user = $request->user();
 
         Auth::logout();
+
+        if (User::hasAvatarColumn() && $user->avatar && Storage::disk('public')->exists($user->avatar)) {
+            Storage::disk('public')->delete($user->avatar);
+        }
 
         $user->delete();
 

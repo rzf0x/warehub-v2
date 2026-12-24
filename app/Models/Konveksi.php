@@ -14,6 +14,8 @@ class Konveksi extends Model
 
     protected static ?bool $hasIsActiveColumnCache = null;
 
+    protected static ?string $phoneColumnCache = null;
+
     public static function hasIsActiveColumn(): bool
     {
         if (static::$hasIsActiveColumnCache === null) {
@@ -27,9 +29,33 @@ class Konveksi extends Model
         return static::$hasIsActiveColumnCache;
     }
 
+    /**
+     * Legacy MySQL schema uses `contact` while newer migration uses `phone`.
+     */
+    public static function getPhoneColumn(): string
+    {
+        if (static::$phoneColumnCache === null) {
+            try {
+                $columns = Schema::getColumnListing('konveksis');
+                if (in_array('phone', $columns, true)) {
+                    static::$phoneColumnCache = 'phone';
+                } elseif (in_array('contact', $columns, true)) {
+                    static::$phoneColumnCache = 'contact';
+                } else {
+                    static::$phoneColumnCache = 'phone';
+                }
+            } catch (\Throwable) {
+                static::$phoneColumnCache = 'phone';
+            }
+        }
+
+        return static::$phoneColumnCache;
+    }
+
     public static function resetSchemaCache(): void
     {
         static::$hasIsActiveColumnCache = null;
+        static::$phoneColumnCache = null;
     }
 
     public function scopeActive($query)
@@ -46,8 +72,17 @@ class Konveksi extends Model
         'name',
         'is_active',
         'phone',
+        'contact',
         'address',
+        'color',
     ];
+
+    protected $appends = ['phone'];
+
+    public function getPhoneAttribute(): ?string
+    {
+        return $this->attributes['phone'] ?? $this->attributes['contact'] ?? null;
+    }
 
     protected function casts(): array
     {

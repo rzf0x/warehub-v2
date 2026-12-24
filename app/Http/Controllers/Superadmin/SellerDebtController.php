@@ -548,6 +548,375 @@ class SellerDebtController extends Controller
         ]);
     }
 
+    /**
+     * Build aggregated active sellers' stock-in / stock-out debt grouped by konveksi.
+     *
+     * @param  array<int>|null  $selectedKonveksiIds
+     * @return array<string, mixed>
+     */
+    private function buildActiveSellersKonveksiData(?string $periodId, ?string $search, ?array $selectedKonveksiIds = null): array
+    {
+        $selectedPeriod = $periodId ? Period::find($periodId) : null;
+        $hasKonveksiFilter = $selectedKonveksiIds !== null && count($selectedKonveksiIds) > 0;
+        $selectedKonveksiLookup = $hasKonveksiFilter ? array_fill_keys($selectedKonveksiIds, true) : null;
+
+        $sellers = Seller::active()
+            ->with('brand:id,name')
+            ->when($search, fn($q) => $q->where('seller_name', 'like', "%{$search}%"))
+            ->orderBy('seller_name')
+            ->get();
+
+        $sellerIds = $sellers->pluck('id')->all();
+
+        $stockInGrouped = empty($sellerIds)
+            ? collect()
+            : DB::table('stock_in_items as sii')
+                ->join('stock_ins as si', 'si.id', '=', 'sii.stock_in_id')
+                ->join('product_variants as pv', 'pv.id', '=', 'sii.product_variant_id')
+                ->join('products as p', 'p.id', '=', 'pv.product_id')
+                ->whereIn('p.seller_id', $sellerIds)
+                ->when($periodId, fn($q) => $q->where('si.period_id', $periodId))
+                ->selectRaw('
+                    p.seller_id,
+                    COALESCE(sii.konveksi_id, p.konveksi_id, 0) as konveksi_id,
+                    SUM(sii.qty) as in_qty,
+                    SUM(sii.qty * sii.price) as in_hpp
+                ')
+                ->groupBy('p.seller_id', DB::raw('COALESCE(sii.konveksi_id, p.konveksi_id, 0)'))
+                ->get();
+
+        $stockOutGrouped = collect();
+        if (! empty($sellerIds)) {
+            $stockOutSingleQuery = DB::table('stock_out_items as soi')
+                ->join('stock_outs as so', 'so.id', '=', 'soi.stock_out_id')
+                ->join('product_variants as pv', 'pv.id', '=', 'soi.product_variant_id')
+                ->join('products as p', 'p.id', '=', 'pv.product_id')
+                ->whereIn('p.seller_id', $sellerIds)
+                ->where(function ($q) {
+                    $q->where('p.product_type', '!=', 'bundle')
+                      ->orWhereNull('p.product_type');
+                })
+                ->when($periodId, fn($q) => $q->where('so.period_id', $periodId))
+                ->selectRaw('
+                    p.seller_id,
+                    COALESCE(soi.konveksi_id, p.konveksi_id, 0) as konveksi_id,
+                    soi.qty as out_qty,
+                    (soi.qty * soi.price) as out_hpp
+                ');
+
+            $stockOutBundleQuery = DB::table('stock_out_items as soi')
+                ->join('stock_outs as so', 'so.id', '=', 'soi.stock_out_id')
+                ->join('product_variants as pv', 'pv.id', '=', 'soi.product_variant_id')
+                ->join('products as p', 'p.id', '=', 'pv.product_id')
+                ->join('bundle_items as bi', 'bi.bundle_variant_id', '=', 'pv.id')
+                ->join('product_variants as cpv', 'cpv.id', '=', 'bi.component_variant_id')
+                ->join('products as cp', 'cp.id', '=', 'cpv.product_id')
+                ->whereIn('p.seller_id', $sellerIds)
+                ->where('p.product_type', '=', 'bundle')
+                ->when($periodId, fn($q) => $q->where('so.period_id', $periodId))
+                ->selectRaw('
+                    p.seller_id,
+                    COALESCE(cp.konveksi_id, 0) as konveksi_id,
+                    (soi.qty * bi.qty) as out_qty,
+                    (soi.qty * bi.qty * cpv.price) as out_hpp
+                ');
+
+            $combinedOutQuery = $stockOutSingleQuery->unionAll($stockOutBundleQuery);
+
+            $stockOutGrouped = DB::query()
+                ->fromSub($combinedOutQuery, 'combined_out')
+                ->selectRaw('
+                    seller_id,
+                    konveksi_id,
+                    SUM(out_qty) as out_qty,
+                    SUM(out_hpp) as out_hpp
+                ')
+                ->groupBy('seller_id', 'konveksi_id')
+                ->get();
+        }
+
+        // Only apply seller-level adjustments when showing all konveksis (to avoid distorting per-konveksi totals)
+        $adjustmentsBySeller = (empty($sellerIds) || $hasKonveksiFilter)
+            ? collect()
+            : SellerDebtAdjustment::query()
+                ->whereIn('seller_id', $sellerIds)
+                ->when($periodId, fn($q) => $q->where('period_id', $periodId))
+                ->selectRaw('seller_id, COALESCE(SUM(amount), 0) as total_adjustment')
+                ->groupBy('seller_id')
+                ->pluck('total_adjustment', 'seller_id');
+
+        $konveksiIds = array_values(array_filter(array_unique(array_merge(
+            $stockInGrouped->pluck('konveksi_id')->map(fn($v) => (int) $v)->all(),
+            $stockOutGrouped->pluck('konveksi_id')->map(fn($v) => (int) $v)->all(),
+            $selectedKonveksiIds ?? []
+        )), fn($id) => $id > 0));
+
+        $konveksiModels = empty($konveksiIds)
+            ? collect()
+            : \App\Models\Konveksi::whereIn('id', $konveksiIds)
+                ->select('id', 'name', 'contact')
+                ->get()
+                ->keyBy('id');
+
+        $sellerKonveksiMap = [];
+        $konveksiTotalsMap = [];
+
+        $ensureSellerKonveksi = function (int $sId, int $kId) use (&$sellerKonveksiMap, &$konveksiTotalsMap, $konveksiModels) {
+            $konveksiObj = $konveksiModels->get($kId);
+            $kName = $konveksiObj?->name ?: 'Tanpa Konveksi / Belum Terdata';
+
+            if (! isset($sellerKonveksiMap[$sId][$kId])) {
+                $sellerKonveksiMap[$sId][$kId] = [
+                    'konveksi_id' => $kId,
+                    'name' => $kName,
+                    'contact' => $konveksiObj?->contact ?: null,
+                    'in_qty' => 0,
+                    'in_hpp' => 0.0,
+                    'out_qty' => 0,
+                    'out_hpp' => 0.0,
+                    'sisa_qty' => 0,
+                    'sisa_hutang' => 0.0,
+                    'liquidation_rate' => 0.0,
+                ];
+            }
+
+            if (! isset($konveksiTotalsMap[$kId])) {
+                $konveksiTotalsMap[$kId] = [
+                    'konveksi_id' => $kId,
+                    'name' => $kName,
+                    'contact' => $konveksiObj?->contact ?: null,
+                    'sellers' => [],
+                    'in_qty' => 0,
+                    'in_hpp' => 0.0,
+                    'out_qty' => 0,
+                    'out_hpp' => 0.0,
+                    'sisa_qty' => 0,
+                    'sisa_hutang' => 0.0,
+                    'liquidation_rate' => 0.0,
+                ];
+            }
+            $konveksiTotalsMap[$kId]['sellers'][$sId] = true;
+        };
+
+        foreach ($stockInGrouped as $row) {
+            $sId = (int) $row->seller_id;
+            $kId = (int) $row->konveksi_id;
+            if ($selectedKonveksiLookup !== null && ! isset($selectedKonveksiLookup[$kId])) {
+                continue;
+            }
+            $ensureSellerKonveksi($sId, $kId);
+
+            $qty = (int) $row->in_qty;
+            $hpp = (float) $row->in_hpp;
+
+            $sellerKonveksiMap[$sId][$kId]['in_qty'] += $qty;
+            $sellerKonveksiMap[$sId][$kId]['in_hpp'] += $hpp;
+
+            $konveksiTotalsMap[$kId]['in_qty'] += $qty;
+            $konveksiTotalsMap[$kId]['in_hpp'] += $hpp;
+        }
+
+        foreach ($stockOutGrouped as $row) {
+            $sId = (int) $row->seller_id;
+            $kId = (int) $row->konveksi_id;
+            if ($selectedKonveksiLookup !== null && ! isset($selectedKonveksiLookup[$kId])) {
+                continue;
+            }
+            $ensureSellerKonveksi($sId, $kId);
+
+            $qty = (int) $row->out_qty;
+            $hpp = (float) $row->out_hpp;
+
+            $sellerKonveksiMap[$sId][$kId]['out_qty'] += $qty;
+            $sellerKonveksiMap[$sId][$kId]['out_hpp'] += $hpp;
+
+            $konveksiTotalsMap[$kId]['out_qty'] += $qty;
+            $konveksiTotalsMap[$kId]['out_hpp'] += $hpp;
+        }
+
+        $konveksiSummary = [];
+        foreach ($konveksiTotalsMap as $kData) {
+            $kData['seller_count'] = count($kData['sellers']);
+            unset($kData['sellers']);
+            $kData['sisa_qty'] = (int) ($kData['in_qty'] - $kData['out_qty']);
+            $kData['sisa_hutang'] = (float) ($kData['in_hpp'] - $kData['out_hpp']);
+            $kData['liquidation_rate'] = $kData['in_hpp'] > 0
+                ? round(($kData['out_hpp'] / $kData['in_hpp']) * 100, 1)
+                : 0.0;
+            $konveksiSummary[] = $kData;
+        }
+        usort($konveksiSummary, fn($a, $b) => $b['sisa_hutang'] <=> $a['sisa_hutang']);
+
+        $sellerReports = [];
+        $grandInQty = 0;
+        $grandInHpp = 0.0;
+        $grandOutQty = 0;
+        $grandOutHpp = 0.0;
+        $grandAdj = 0.0;
+
+        foreach ($sellers as $seller) {
+            $sId = (int) $seller->id;
+            $rows = array_values($sellerKonveksiMap[$sId] ?? []);
+
+            // When filtering specific konveksi(s), skip sellers with zero rows for those konveksis
+            if ($hasKonveksiFilter && empty($rows)) {
+                continue;
+            }
+
+            $sInQty = 0;
+            $sInHpp = 0.0;
+            $sOutQty = 0;
+            $sOutHpp = 0.0;
+
+            foreach ($rows as &$row) {
+                $row['sisa_qty'] = (int) ($row['in_qty'] - $row['out_qty']);
+                $row['sisa_hutang'] = (float) ($row['in_hpp'] - $row['out_hpp']);
+                $row['liquidation_rate'] = $row['in_hpp'] > 0
+                    ? round(($row['out_hpp'] / $row['in_hpp']) * 100, 1)
+                    : 0.0;
+
+                $sInQty += $row['in_qty'];
+                $sInHpp += $row['in_hpp'];
+                $sOutQty += $row['out_qty'];
+                $sOutHpp += $row['out_hpp'];
+            }
+            unset($row);
+
+            usort($rows, fn($a, $b) => $b['sisa_hutang'] <=> $a['sisa_hutang']);
+
+            $adj = (float) ($adjustmentsBySeller[$sId] ?? 0.0);
+            $sisaKonveksi = $sInHpp - $sOutHpp;
+            $netDebt = $sisaKonveksi + $adj;
+
+            $grandInQty += $sInQty;
+            $grandInHpp += $sInHpp;
+            $grandOutQty += $sOutQty;
+            $grandOutHpp += $sOutHpp;
+            $grandAdj += $adj;
+
+            $sellerReports[] = [
+                'seller_id' => $sId,
+                'seller_name' => $seller->seller_name,
+                'brand_name' => $seller->brand?->name ?? '-',
+                'phone' => $seller->phone ?? '-',
+                'konveksis' => $rows,
+                'total_in_qty' => $sInQty,
+                'total_in_hpp' => $sInHpp,
+                'total_out_qty' => $sOutQty,
+                'total_out_hpp' => $sOutHpp,
+                'total_sisa_qty' => $sInQty - $sOutQty,
+                'total_sisa_konveksi' => $sisaKonveksi,
+                'adjustments' => $adj,
+                'net_debt' => $netDebt,
+                'liquidation_rate' => $sInHpp > 0 ? round(($sOutHpp / $sInHpp) * 100, 1) : 0.0,
+            ];
+        }
+
+        usort($sellerReports, fn($a, $b) => $b['net_debt'] <=> $a['net_debt']);
+
+        $selectedKonveksiNames = [];
+        if ($hasKonveksiFilter) {
+            foreach ($selectedKonveksiIds as $kId) {
+                $selectedKonveksiNames[] = $kId === 0
+                    ? 'Tanpa Konveksi / Belum Terdata'
+                    : ($konveksiModels->get($kId)?->name ?? "Konveksi #{$kId}");
+            }
+        }
+
+        $summary = [
+            'total_sellers' => count($sellerReports),
+            'total_konveksis' => count($konveksiSummary),
+            'total_in_qty' => $grandInQty,
+            'total_in_hpp' => $grandInHpp,
+            'total_out_qty' => $grandOutQty,
+            'total_out_hpp' => $grandOutHpp,
+            'total_sisa_qty' => $grandInQty - $grandOutQty,
+            'total_sisa_konveksi' => $grandInHpp - $grandOutHpp,
+            'total_adjustments' => $grandAdj,
+            'total_net_debt' => ($grandInHpp - $grandOutHpp) + $grandAdj,
+            'overall_liquidation' => $grandInHpp > 0 ? round(($grandOutHpp / $grandInHpp) * 100, 1) : 0.0,
+        ];
+
+        return [
+            'selectedPeriod' => $selectedPeriod,
+            'hasKonveksiFilter' => $hasKonveksiFilter,
+            'selectedKonveksiNames' => $selectedKonveksiNames,
+            'summary' => $summary,
+            'konveksiSummary' => $konveksiSummary,
+            'sellerReports' => $sellerReports,
+        ];
+    }
+
+    public function konveksiReportPage(Request $request)
+    {
+        $periodId = $request->input('period_id');
+        $search = $request->input('search');
+
+        $data = $this->buildActiveSellersKonveksiData(
+            $periodId !== null && $periodId !== '' ? (string) $periodId : null,
+            $search !== null && $search !== '' ? (string) $search : null,
+            null
+        );
+
+        return Inertia::render('Superadmin/Finance/SellerDebt/KonveksiReport', [
+            'konveksis' => $data['konveksiSummary'],
+            'summary' => $data['summary'],
+            'periods' => Period::select('id', 'name')->get(),
+            'filters' => [
+                'period_id' => $periodId ? (string) $periodId : '',
+                'search' => $search ?? '',
+            ],
+        ]);
+    }
+
+    public function exportAllKonveksiPdf(Request $request)
+    {
+        $periodId = $request->input('period_id');
+        $search = $request->input('search');
+        $rawKonveksiIds = $request->input('konveksi_ids');
+
+        $selectedKonveksiIds = null;
+        if ($rawKonveksiIds !== null && $rawKonveksiIds !== '') {
+            $parsed = is_array($rawKonveksiIds)
+                ? $rawKonveksiIds
+                : explode(',', (string) $rawKonveksiIds);
+
+            $filtered = [];
+            foreach ($parsed as $val) {
+                $trimmed = trim((string) $val);
+                if ($trimmed !== '' && ctype_digit($trimmed)) {
+                    $filtered[] = (int) $trimmed;
+                }
+            }
+            $selectedKonveksiIds = array_values(array_unique($filtered));
+        }
+
+        $data = $this->buildActiveSellersKonveksiData(
+            $periodId !== null && $periodId !== '' ? (string) $periodId : null,
+            $search !== null && $search !== '' ? (string) $search : null,
+            $selectedKonveksiIds
+        );
+
+        $selectedPeriod = $data['selectedPeriod'];
+        $hasKonveksiFilter = $data['hasKonveksiFilter'];
+        $selectedKonveksiNames = $data['selectedKonveksiNames'];
+        $summary = $data['summary'];
+        $konveksiSummary = $data['konveksiSummary'];
+        $sellerReports = $data['sellerReports'];
+
+        $pdf = Pdf::loadView('pdf.all_seller_debt_by_konveksi', compact(
+            'selectedPeriod',
+            'search',
+            'hasKonveksiFilter',
+            'selectedKonveksiNames',
+            'summary',
+            'konveksiSummary',
+            'sellerReports'
+        ))->setPaper('a4', 'landscape');
+
+        return $pdf->stream('Hutang_Mitra_Aktif_Per_Konveksi.pdf');
+    }
+
     public function storeAdjustment(Request $request)
     {
         $validated = $request->validate([

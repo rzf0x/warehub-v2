@@ -7,8 +7,10 @@ use App\Models\Period;
 use App\Models\Stock;
 use App\Models\StockIn;
 use App\Models\StockOut;
+use App\Models\TeamTask;
 use App\Support\AccessRoles;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -129,6 +131,51 @@ class DashboardController extends Controller
                 ];
             });
 
+        $todayStr = now()->toDateString();
+        $reminderTasks = [];
+        if (TeamTask::hasTableExists()) {
+            $reminderTasks = DB::table('team_tasks as t')
+                ->leftJoin('users as au', 'au.id', '=', 't.assigned_to')
+                ->leftJoin('users as su', 'su.id', '=', 't.started_by')
+                ->whereIn('t.status', ['todo', 'in_progress'])
+                ->orderByDesc('t.is_pinned')
+                ->orderByRaw('CASE WHEN t.due_date IS NOT NULL AND t.due_date <= ? THEN 0 ELSE 1 END', [$todayStr])
+                ->orderByRaw("CASE WHEN t.priority = 'urgent' THEN 0 WHEN t.priority = 'normal' THEN 1 ELSE 2 END")
+                ->orderByDesc('t.id')
+                ->limit(5)
+                ->select([
+                    't.uuid',
+                    't.title',
+                    't.status',
+                    't.priority',
+                    't.due_date',
+                    't.linked_url',
+                    't.linked_label',
+                    'au.name as assignee_name',
+                    'su.name as starter_name',
+                ])
+                ->get()
+                ->map(function ($r) use ($todayStr) {
+                    $dueStr = $r->due_date ? substr((string) $r->due_date, 0, 10) : null;
+
+                    return [
+                        'uuid' => (string) $r->uuid,
+                        'title' => (string) $r->title,
+                        'status' => (string) $r->status,
+                        'priority' => (string) $r->priority,
+                        'due_date' => $dueStr,
+                        'is_overdue' => $dueStr !== null && $dueStr < $todayStr,
+                        'is_due_today' => $dueStr === $todayStr,
+                        'linked_url' => $r->linked_url,
+                        'linked_label' => $r->linked_label,
+                        'assignee_name' => $r->assignee_name,
+                        'starter_name' => $r->starter_name,
+                    ];
+                })
+                ->values()
+                ->all();
+        }
+
         return Inertia::render('Superadmin/Dashboard', [
             'allPeriods' => $allPeriods->map(fn($p) => [
                 'id' => $p->id,
@@ -158,6 +205,7 @@ class DashboardController extends Controller
             'recentStockIns' => $recentStockIns,
             'recentStockOuts' => $recentStockOuts,
             'financialCharts' => $financialCharts,
+            'reminderTasks' => $reminderTasks,
         ]);
     }
 }

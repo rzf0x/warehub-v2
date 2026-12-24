@@ -31,6 +31,7 @@ use App\Http\Controllers\Superadmin\StockInController;
 use App\Http\Controllers\Superadmin\StockOpnameController;
 use App\Http\Controllers\Superadmin\StockOutController;
 use App\Http\Controllers\Superadmin\StockOutSalaryEstimationController;
+use App\Http\Controllers\Superadmin\TeamTaskController;
 
 Route::redirect('/', '/login')->name('home');
 
@@ -41,6 +42,23 @@ Route::middleware(['auth'])->group(function () {
         // Dashboard Superadmin
         Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
         Route::get('/maintenance-preview', fn() => response()->view('errors.503', [], 503))->name('maintenance.preview');
+
+        // Team To-Do & Smart Reminder
+        Route::prefix('tasks')->name('tasks.')->group(function () {
+            Route::get('/badge', [TeamTaskController::class, 'badge'])->name('badge');
+            Route::get('/quick', [TeamTaskController::class, 'quickIndex'])->name('quick');
+            Route::post('/quick', [TeamTaskController::class, 'quickStore'])->name('quick.store');
+            Route::patch('/{task}/quick-status', [TeamTaskController::class, 'quickUpdateStatus'])->name('quick.status');
+            Route::delete('/{task}/quick', [TeamTaskController::class, 'quickDestroy'])->name('quick.destroy');
+
+            Route::get('/', [TeamTaskController::class, 'index'])->name('index');
+            Route::post('/', [TeamTaskController::class, 'store'])->name('store');
+            Route::post('/seed-template', [TeamTaskController::class, 'seedTemplate'])->name('seed-template');
+            Route::post('/clear-done', [TeamTaskController::class, 'clearDone'])->name('clear-done');
+            Route::put('/{task}', [TeamTaskController::class, 'update'])->name('update');
+            Route::patch('/{task}/status', [TeamTaskController::class, 'updateStatus'])->name('status');
+            Route::delete('/{task}', [TeamTaskController::class, 'destroy'])->name('destroy');
+        });
 
         // User Management Routes
         Route::prefix('user-management')->name('user-management.')->group(function () {
@@ -175,6 +193,8 @@ Route::middleware(['auth'])->group(function () {
             Route::get('seller-debt', [\App\Http\Controllers\Superadmin\SellerDebtController::class, 'index'])->name('seller-debt.index');
             Route::get('seller-debt/chart', [\App\Http\Controllers\Superadmin\SellerDebtController::class, 'chart'])->name('seller-debt.chart');
             Route::get('seller-debt/konveksi-simulation', [\App\Http\Controllers\Superadmin\SellerDebtController::class, 'konveksiSimulation'])->name('seller-debt.konveksi-simulation');
+            Route::get('seller-debt/konveksi-report', [\App\Http\Controllers\Superadmin\SellerDebtController::class, 'konveksiReportPage'])->name('seller-debt.konveksi-report');
+            Route::get('seller-debt/konveksi-pdf', [\App\Http\Controllers\Superadmin\SellerDebtController::class, 'exportAllKonveksiPdf'])->name('seller-debt.konveksi-pdf');
             Route::post('seller-debt/adjustment', [\App\Http\Controllers\Superadmin\SellerDebtController::class, 'storeAdjustment'])->name('seller-debt.adjustment.store');
             Route::delete('seller-debt/adjustment/{adjustment}', [\App\Http\Controllers\Superadmin\SellerDebtController::class, 'destroyAdjustment'])->name('seller-debt.adjustment.destroy');
             Route::get('seller-debt/{seller}', [\App\Http\Controllers\Superadmin\SellerDebtController::class, 'show'])->name('seller-debt.show');
@@ -228,6 +248,9 @@ Route::middleware(['auth'])->group(function () {
 
             // Wiki Guide
             Route::get('wiki-guide', [\App\Http\Controllers\Superadmin\SettingsController::class, 'wikiGuide'])->name('wiki-guide.index');
+
+            // Changelog
+            Route::get('changelog', [\App\Http\Controllers\Superadmin\SettingsController::class, 'changelog'])->name('changelog.index');
         });
     });
 
