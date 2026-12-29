@@ -199,6 +199,8 @@ Route::middleware(['auth'])->group(function () {
             Route::delete('seller-debt/adjustment/{adjustment}', [\App\Http\Controllers\Superadmin\SellerDebtController::class, 'destroyAdjustment'])->name('seller-debt.adjustment.destroy');
             Route::get('seller-debt/{seller}', [\App\Http\Controllers\Superadmin\SellerDebtController::class, 'show'])->name('seller-debt.show');
             Route::get('seller-debt/{seller}/konveksi', [\App\Http\Controllers\Superadmin\SellerDebtController::class, 'konveksiDetail'])->name('seller-debt.konveksi-detail');
+            Route::get('seller-debt/{seller}/sizes', [\App\Http\Controllers\Superadmin\SellerDebtController::class, 'sizeDetail'])->name('seller-debt.size-detail');
+            Route::get('seller-debt/{seller}/sizes/variant-transactions', [\App\Http\Controllers\Superadmin\SellerDebtController::class, 'sizeVariantTransactions'])->name('seller-debt.size-variant-transactions');
             Route::get('seller-debt/{seller}/pdf', [\App\Http\Controllers\Superadmin\SellerDebtController::class, 'exportPdf'])->name('seller-debt.pdf');
 
             // Tagihan Konveksi

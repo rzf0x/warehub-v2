@@ -24,11 +24,13 @@
         Columns,
         Clock,
         DollarSign,
-        Factory
+        Factory,
+        Ruler
     } from '@lucide/svelte';
 
     interface SellerDetail {
         id: number;
+        uuid?: string;
         seller_name: string;
         phone: string | null;
         address: string | null;
@@ -296,8 +298,17 @@
                 </div>
             </div>
 
-            <!-- Action Buttons: Detail Debt Konveksi, + Adjustment, WhatsApp, Cetak PDF -->
+            <!-- Action Buttons: Detail Size, Detail Debt Konveksi, + Adjustment, WhatsApp, Cetak PDF -->
             <div class="flex flex-wrap items-center gap-2.5 pt-2 lg:pt-0">
+                <Link
+                    href={`/superadmin/finance/seller-debt/${seller.uuid || seller.id}/sizes`}
+                    class="inline-flex items-center gap-2 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/60 px-3.5 py-2.5 text-xs font-bold text-amber-700 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/60 active:scale-95 transition-all shadow-xs"
+                    title="Lihat jumlah stok & total hutang per size berdasarkan stok aktif di sistem"
+                >
+                    <Ruler class="h-4 w-4 text-amber-600 dark:text-amber-400" />
+                    Detail Size
+                </Link>
+
                 <Link
                     href={`/superadmin/finance/seller-debt/${seller.uuid || seller.id}/konveksi${periodId ? `?period_id=${periodId}` : ''}`}
                     class="inline-flex items-center gap-2 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/60 px-3.5 py-2.5 text-xs font-bold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 active:scale-95 transition-all shadow-xs"

@@ -855,7 +855,7 @@ class StockOutController extends Controller
             ], 422);
         }
 
-        $normalizedItems = [];
+        $normalizedItemsMap = [];
         foreach ($items as $idx => $item) {
             $variantId = isset($item['product_variant_id']) ? (int) $item['product_variant_id'] : 0;
             $qty = isset($item['qty']) ? (int) $item['qty'] : 0;
@@ -867,14 +867,25 @@ class StockOutController extends Controller
                 ], 422);
             }
 
-            $normalizedItems[] = [
-                'product_variant_id' => $variantId,
-                'konveksi_id' => !empty($item['konveksi_id']) ? (int) $item['konveksi_id'] : null,
-                'qty' => $qty,
-                'price' => max(0.0, (float) ($item['price'] ?? 0)),
-                'selling_price' => (float) ($item['selling_price'] ?? 0),
-            ];
+            $konveksiId = !empty($item['konveksi_id']) ? (int) $item['konveksi_id'] : null;
+            $price = max(0.0, (float) ($item['price'] ?? 0));
+            $sellingPrice = max(0.0, (float) ($item['selling_price'] ?? 0));
+
+            // Fix #4: Deduplicate identical (variant, konveksi, price, selling_price) lines
+            $dedupeKey = $variantId . '|' . ($konveksiId ?? '') . '|' . $price . '|' . $sellingPrice;
+            if (isset($normalizedItemsMap[$dedupeKey])) {
+                $normalizedItemsMap[$dedupeKey]['qty'] += $qty;
+            } else {
+                $normalizedItemsMap[$dedupeKey] = [
+                    'product_variant_id' => $variantId,
+                    'konveksi_id' => $konveksiId,
+                    'qty' => $qty,
+                    'price' => $price,
+                    'selling_price' => $sellingPrice,
+                ];
+            }
         }
+        $normalizedItems = array_values($normalizedItemsMap);
 
         try {
             $this->validateBatchReferences($normalizedItems);
@@ -896,6 +907,7 @@ class StockOutController extends Controller
             $existingStockOut = StockOut::with('items')->findOrFail((int) $meta['stock_out_id']);
         }
 
+        $negativeStockWarnings = [];
         $stockOut = $this->persistStockOutBulk(
             header: [
                 'warehouse_id' => (int) $meta['warehouse_id'],
@@ -912,6 +924,7 @@ class StockOutController extends Controller
             userId: (int) $request->user()->id,
             existingStockOut: $existingStockOut,
             preParsedResis: !empty($resis) ? $resis : null,
+            negativeStockWarnings: $negativeStockWarnings,
         );
 
         File::deleteDirectory($dir);
@@ -920,12 +933,17 @@ class StockOutController extends Controller
             ? 'Transaksi Stok Keluar berhasil diperbarui.'
             : 'Transaksi Stok Keluar berhasil disimpan.';
 
+        if (!empty($negativeStockWarnings)) {
+            $message .= ' Perhatian: ' . count($negativeStockWarnings) . ' varian menjadi stok minus.';
+        }
+
         session()->flash('success', $message);
 
         return response()->json([
             'success' => true,
             'message' => $message,
             'stock_out_id' => $stockOut->id,
+            'negative_stock_warnings' => $negativeStockWarnings,
             'redirect_url' => route('superadmin.warehouse.stock-out.index'),
         ]);
     }
@@ -1108,9 +1126,10 @@ class StockOutController extends Controller
         array $items,
         int $userId,
         ?StockOut $existingStockOut = null,
-        ?array $preParsedResis = null
+        ?array $preParsedResis = null,
+        array &$negativeStockWarnings = []
     ): StockOut {
-        return DB::transaction(function () use ($header, $items, $userId, $existingStockOut, $preParsedResis) {
+        return DB::transaction(function () use ($header, $items, $userId, $existingStockOut, $preParsedResis, &$negativeStockWarnings) {
             $now = now();
             $nowStr = $now->toDateTimeString();
 
@@ -1175,9 +1194,11 @@ class StockOutController extends Controller
                 }
             }
 
-            if ($hasResiPayments) {
+            // Fix #1: Only let resi payments override total_selling_price when their sum is > 0
+            // so resi rows with payment = 0 never wipe out item selling prices.
+            if ($hasResiPayments && $resiPaymentSum > 0) {
                 $totalSelling = $resiPaymentSum;
-            } elseif ($header['total_selling_price'] !== null) {
+            } elseif ($header['total_selling_price'] !== null && (float) $header['total_selling_price'] > 0) {
                 $totalSelling = (float) $header['total_selling_price'];
             }
 
@@ -1212,7 +1233,7 @@ class StockOutController extends Controller
                 $stockOut = StockOut::create($stockOutPayload);
             }
 
-            $scaleRatio = ($rawItemsSellingSum > 0 && abs($rawItemsSellingSum - $totalSelling) > 0.01)
+            $scaleRatio = ($rawItemsSellingSum > 0 && $totalSelling > 0 && abs($rawItemsSellingSum - $totalSelling) > 0.01)
                 ? ($totalSelling / $rawItemsSellingSum)
                 : 1.0;
 
@@ -1220,7 +1241,7 @@ class StockOutController extends Controller
             $variantIds = array_values(array_unique(array_map(fn ($i) => (int) $i['product_variant_id'], $items)));
             $variants = ProductVariant::with('product:id,product_type')
                 ->whereIn('id', $variantIds)
-                ->select('id', 'product_id')
+                ->select('id', 'product_id', 'sku')
                 ->get()
                 ->keyBy('id');
 
@@ -1245,12 +1266,23 @@ class StockOutController extends Controller
             $stockOutItemRows = [];
             $deductionEntries = [];
             $physicalVariantIdsMap = [];
+            $allocatedSellingTotal = 0.0;
+            $lastIndex = count($items) - 1;
 
-            foreach ($items as $itemData) {
+            foreach ($items as $idx => $itemData) {
                 $vId = (int) $itemData['product_variant_id'];
                 $qty = (int) $itemData['qty'];
                 $price = (float) $itemData['price'];
                 $adjustedSellingPrice = round((float) $itemData['selling_price'] * $scaleRatio, 2);
+
+                // Fix #2: Absorb rounding drift on the final item row so SUM(qty * selling_price) matches totalSelling
+                if ($scaleRatio !== 1.0 && $qty > 0) {
+                    if ($idx === $lastIndex) {
+                        $remaining = round($totalSelling - $allocatedSellingTotal, 2);
+                        $adjustedSellingPrice = max(0.0, round($remaining / $qty, 2));
+                    }
+                    $allocatedSellingTotal += round($adjustedSellingPrice * $qty, 2);
+                }
 
                 $itemRow = [
                     'stock_out_id' => $stockOut->id,
@@ -1344,6 +1376,7 @@ class StockOutController extends Controller
                 $logColumns = $this->getStockLogColumns();
                 $deductDeltas = [];
                 $stockLogRows = [];
+                $negativeVariantsMap = [];
 
                 foreach ($deductionEntries as $entry) {
                     $pvId = (int) $entry['variant_id'];
@@ -1352,6 +1385,15 @@ class StockOutController extends Controller
                     $qtyAfter = $qtyBefore - $deductQty;
                     $runningQty[$pvId] = $qtyAfter;
                     $deductDeltas[$pvId] = ($deductDeltas[$pvId] ?? 0) - $deductQty;
+
+                    // Fix #3: Track any variant whose physical stock went negative for explicit warning
+                    if ($qtyAfter < 0) {
+                        $negativeVariantsMap[$pvId] = [
+                            'variant_id' => $pvId,
+                            'sku' => (string) ($variants->get($pvId)?->sku ?? "ID:{$pvId}"),
+                            'qty_after' => $qtyAfter,
+                        ];
+                    }
 
                     $logRow = [
                         'reference_type' => StockOut::class,
@@ -1399,13 +1441,22 @@ class StockOutController extends Controller
                 }
 
                 $this->bulkAdjustStockColumn($warehouseId, $deductDeltas);
+                $negativeStockWarnings = array_values($negativeVariantsMap);
 
+                // Fix #5: Log detailed context and rethrow so StockLog stays atomically synced with stock mutations
                 try {
                     foreach (array_chunk($stockLogRows, 300) as $chunk) {
                         StockLog::insert($chunk);
                     }
                 } catch (\Throwable $e) {
-                    \Log::warning('Gagal mencatat bulk StockLog: ' . $e->getMessage());
+                    \Log::error('Gagal mencatat bulk StockLog pada StockOut commit', [
+                        'stock_out_id' => $stockOut->id,
+                        'warehouse_id' => $warehouseId,
+                        'user_id' => $userId,
+                        'rows_count' => count($stockLogRows),
+                        'error' => $e->getMessage(),
+                    ]);
+                    throw $e;
                 }
             }
 
@@ -1536,7 +1587,7 @@ class StockOutController extends Controller
         $missingSkus = [];
         $resisSet = [];
 
-        foreach ($rawItems as $item) {
+        foreach ($rawItems as $rawIdx => $item) {
             if (!is_array($item)) continue;
             $orderId = trim((string)($item['No. Pesanan'] ?? $item['Order ID'] ?? $item['order_id'] ?? ''));
             $resi = trim((string)($item['No. Resi'] ?? $item['Tracking ID'] ?? $item['resi'] ?? ''));
@@ -1544,7 +1595,15 @@ class StockOutController extends Controller
             $variantName = trim((string)($item['Nama Variasi'] ?? $item['Variation'] ?? ''));
             $productName = trim((string)($item['Nama Produk'] ?? $item['Product Name'] ?? ''));
             $qty = intval($item['Jumlah'] ?? $item['Quantity'] ?? $item['Qty'] ?? 1);
-            $paymentAmt = floatval(str_replace(['Rp', '.', ' '], '', (string)($item['Total Pembayaran'] ?? $item['Subtotal Pesanan'] ?? 0)));
+            $rawPayVal = $item['Total Pembayaran'] ?? $item['Subtotal Pesanan'] ?? 0;
+            if (is_int($rawPayVal) || is_float($rawPayVal)) {
+                $paymentAmt = (float) $rawPayVal;
+            } else {
+                $rawPayStr = trim((string) $rawPayVal);
+                $paymentAmt = preg_match('/^-?\d+(\.\d+)?$/', $rawPayStr)
+                    ? (float) $rawPayStr
+                    : floatval(str_replace(['Rp', '.', ' '], '', $rawPayStr));
+            }
 
             if ($orderId || $resi) {
                 $rKey = $orderId ?: $resi;
@@ -1606,6 +1665,7 @@ class StockOutController extends Controller
                     if ($partV) {
                         $subMatched[] = [
                             'variant_id' => (int) $partV->id,
+                            'source_index' => $rawIdx,
                             'fallback_product_name' => $productName,
                             'qty' => $qty,
                             'unit_selling' => $unitSelling,
@@ -1635,6 +1695,7 @@ class StockOutController extends Controller
                 $matchedVariantIds[$vId] = true;
                 $pendingMatches[] = [
                     'variant_id' => $vId,
+                    'source_index' => $rawIdx,
                     'fallback_product_name' => $productName,
                     'qty' => $qty,
                     'unit_selling' => $unitSelling,
@@ -1686,6 +1747,7 @@ class StockOutController extends Controller
                 $stockInfo = $getCachedStockInfo($v);
                 $matchedItems[] = [
                     'product_variant_id' => $v->id,
+                    'source_index' => $pm['source_index'] ?? null,
                     'sku' => $v->sku,
                     'product_name' => $v->product->product_name ?? $pm['fallback_product_name'],
                     'seller_id' => $v->product->seller_id ?? null,
@@ -1694,7 +1756,7 @@ class StockOutController extends Controller
                     'color' => $v->color,
                     'qty' => $pm['qty'],
                     'price' => (float) $v->price,
-                    'selling_price' => $pm['unit_selling'] > 0 ? $pm['unit_selling'] : (float) ($v->price ?? 0),
+                    'selling_price' => max(0.0, (float) $pm['unit_selling']),
                     'available_stock' => $stockInfo['available_stock'],
                     'is_bundle' => $stockInfo['is_bundle'],
                     'bundle_components' => $stockInfo['bundle_components'],

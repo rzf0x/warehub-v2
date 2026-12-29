@@ -76,10 +76,42 @@
         bundle_components?: BundleComponent[];
     }
 
+    interface ResiRawLine {
+        sku: string;
+        variation: string;
+        product_name: string;
+        qty: number;
+        payment: number;
+    }
+
+    interface OrderAuditItemRow {
+        sku: string;
+        product_name: string;
+        size: string;
+        color: string;
+        qty: number;
+        hpp_unit: number;
+        hpp_subtotal: number;
+    }
+
+    interface OrderBreakdownGroup {
+        order_key: string;
+        order_id: string;
+        no_resi: string;
+        total_payment: number;
+        items: OrderAuditItemRow[];
+        total_qty: number;
+        total_hpp: number;
+        selling_per_pcs: number;
+        profit_total: number;
+        profit_per_pcs: number;
+    }
+
     interface ResiItem {
         order_id: string;
         no_resi: string;
         payment?: number;
+        raw_lines?: ResiRawLine[];
     }
 
     interface MissingSkuItem {
@@ -155,6 +187,17 @@
     // Dynamic Items Form
     let formItems = $state<FormItem[]>([]);
     let resiList = $state<ResiItem[]>([]);
+    let expandedResiKeys = $state<Record<string, boolean>>({});
+    let itemViewMode = $state<'per_sku' | 'per_order'>('per_sku');
+    let orderBreakdownList = $state<OrderBreakdownGroup[]>([]);
+
+    function getResiRowKey(r: ResiItem, fallbackIdx: number): string {
+        return r.order_id || r.no_resi || `idx-${fallbackIdx}`;
+    }
+
+    function toggleResiExpand(key: string) {
+        expandedResiKeys[key] = !expandedResiKeys[key];
+    }
     let editingVariantIndex = $state<number | null>(null);
     let variantSearchQuery = $state<string>("");
     let isSearchingVariants = $state<boolean>(false);
@@ -915,6 +958,107 @@
             const resiMap = new Map<string, any>();
             const aggregatedRawMap = new Map<string, any>();
 
+            // Redistribusi Total Pembayaran di level Order ID untuk order multi-SKU
+            // yang memiliki baris payment = 0 (kasus umum ekspor TikTok Shop).
+            // Total pembayaran order dibagi proporsional per qty, baris terakhir menyerap sisa pembulatan.
+            const orderBucketMap = new Map<
+                string,
+                Array<{
+                    rawItem: any;
+                    qty: number;
+                    payment: number;
+                    hasSku: boolean;
+                }>
+            >();
+
+            for (const rawItem of allRawItems) {
+                if (!rawItem || typeof rawItem !== "object") continue;
+                const oId = String(
+                    rawItem["No. Pesanan"] ??
+                        rawItem["Order ID"] ??
+                        rawItem["order_id"] ??
+                        "",
+                ).trim();
+                const rNo = String(
+                    rawItem["No. Resi"] ??
+                        rawItem["Tracking ID"] ??
+                        rawItem["resi"] ??
+                        "",
+                ).trim();
+                const key = oId || rNo;
+                if (!key) continue;
+
+                const skuVal = String(
+                    rawItem["Nomor Referensi SKU"] ??
+                        rawItem["Seller SKU"] ??
+                        rawItem["SKU Induk"] ??
+                        rawItem["sku"] ??
+                        "",
+                ).trim();
+                const qParsed = parseInt(
+                    String(
+                        rawItem["Jumlah"] ??
+                            rawItem["Quantity"] ??
+                            rawItem["Qty"] ??
+                            1,
+                    ),
+                    10,
+                );
+                const lineQty = isNaN(qParsed) || qParsed < 1 ? 1 : qParsed;
+                const payStr = String(
+                    rawItem["Total Pembayaran"] ??
+                        rawItem["Subtotal Pesanan"] ??
+                        0,
+                ).replace(/Rp|\.|\s/g, "");
+                const linePay = parseFloat(payStr) || 0;
+
+                if (!orderBucketMap.has(key)) {
+                    orderBucketMap.set(key, []);
+                }
+                orderBucketMap.get(key)!.push({
+                    rawItem,
+                    qty: lineQty,
+                    payment: linePay,
+                    hasSku: skuVal !== "",
+                });
+            }
+
+            const redistributedPaymentMap = new WeakMap<object, number>();
+            for (const entries of orderBucketMap.values()) {
+                const skuEntries = entries.filter((e) => e.hasSku);
+                if (skuEntries.length < 2) continue;
+
+                const hasZeroOrNegLine = skuEntries.some((e) => e.payment <= 0);
+                if (!hasZeroOrNegLine) continue;
+
+                const orderTotalPayment = Number(
+                    entries.reduce((sum, e) => sum + e.payment, 0).toFixed(2),
+                );
+                if (orderTotalPayment <= 0) continue;
+
+                const orderTotalQty = skuEntries.reduce(
+                    (sum, e) => sum + e.qty,
+                    0,
+                );
+                if (orderTotalQty <= 0) continue;
+
+                let allocated = 0;
+                const lastIdx = skuEntries.length - 1;
+                for (let i = 0; i < skuEntries.length; i++) {
+                    const entry = skuEntries[i];
+                    let share: number;
+                    if (i === lastIdx) {
+                        share = Math.round(orderTotalPayment - allocated);
+                    } else {
+                        share = Math.round(
+                            (orderTotalPayment * entry.qty) / orderTotalQty,
+                        );
+                        allocated += share;
+                    }
+                    redistributedPaymentMap.set(entry.rawItem, share);
+                }
+            }
+
             for (const rawItem of allRawItems) {
                 if (!rawItem || typeof rawItem !== "object") continue;
 
@@ -960,7 +1104,9 @@
                         rawItem["Subtotal Pesanan"] ??
                         0,
                 ).replace(/Rp|\.|\s/g, "");
-                const paymentAmt = parseFloat(rawPayStr) || 0;
+                const paymentAmt = redistributedPaymentMap.has(rawItem)
+                    ? redistributedPaymentMap.get(rawItem)!
+                    : parseFloat(rawPayStr) || 0;
 
                 if (orderId || resi) {
                     const rKey = orderId || resi;
@@ -969,6 +1115,7 @@
                             order_id: orderId,
                             no_resi: resi,
                             payment: 0,
+                            raw_lines: [],
                         });
                     }
                     const existingResi = resiMap.get(rKey);
@@ -977,6 +1124,15 @@
                     );
                     if (resi && !existingResi.no_resi) {
                         existingResi.no_resi = resi;
+                    }
+                    if (rawSku) {
+                        existingResi.raw_lines.push({
+                            sku: rawSku,
+                            variation: variantName,
+                            product_name: productName,
+                            qty,
+                            payment: Number(paymentAmt.toFixed(2)),
+                        });
                     }
                 }
 
@@ -991,6 +1147,15 @@
                         Jumlah: qty,
                         "Total Pembayaran": Number(paymentAmt.toFixed(2)),
                         _orders: orderId ? [orderId] : [],
+                        _order_entries: [
+                            {
+                                order_key: orderId || resi || "MANUAL",
+                                order_id: orderId,
+                                no_resi: resi,
+                                line_qty: qty,
+                                payment: Number(paymentAmt.toFixed(2)),
+                            },
+                        ],
                         _order_count: 1,
                     });
                 } else {
@@ -1002,6 +1167,13 @@
                         ),
                     );
                     existingAgg._order_count += 1;
+                    existingAgg._order_entries.push({
+                        order_key: orderId || resi || "MANUAL",
+                        order_id: orderId,
+                        no_resi: resi,
+                        line_qty: qty,
+                        payment: Number(paymentAmt.toFixed(2)),
+                    });
                     if (
                         orderId &&
                         existingAgg._orders.length < 50 &&
@@ -1025,6 +1197,22 @@
 
             const accumulatedMatchedItems: FormItem[] = [];
             const missingMap = new Map<string, any>();
+            const orderGroupMap = new Map<string, OrderBreakdownGroup>();
+
+            for (const [key, resiObj] of resiMap.entries()) {
+                orderGroupMap.set(key, {
+                    order_key: key,
+                    order_id: resiObj.order_id || key,
+                    no_resi: resiObj.no_resi || "",
+                    total_payment: Number(resiObj.payment || 0),
+                    items: [],
+                    total_qty: 0,
+                    total_hpp: 0,
+                    selling_per_pcs: 0,
+                    profit_total: 0,
+                    profit_per_pcs: 0,
+                });
+            }
 
             // Kirim berurutan (CONCURRENCY = 1) + jeda singkat antar batch agar tidak memicu lonjakan Disk I/O (50 MB/s) di cPanel
             const CONCURRENCY = 1;
@@ -1163,6 +1351,40 @@
                                 is_bundle: m.is_bundle ?? false,
                                 bundle_components: m.bundle_components ?? [],
                             });
+
+                            // Map matched SKU component back to its exact Order ID(s) using source_index
+                            const srcIdx =
+                                typeof m.source_index === "number"
+                                    ? m.source_index
+                                    : null;
+                            const srcRaw =
+                                srcIdx !== null ? chunkItems[srcIdx] : null;
+                            const orderEntries = Array.isArray(
+                                srcRaw?._order_entries,
+                            )
+                                ? srcRaw._order_entries
+                                : [];
+
+                            for (const oe of orderEntries) {
+                                const og = orderGroupMap.get(oe.order_key);
+                                if (!og) continue;
+                                const entryQty = Number(oe.line_qty || 1);
+                                const hppUnit = Number(m.price || 0);
+                                const hppSub = hppUnit * entryQty;
+                                og.items.push({
+                                    sku: String(m.sku || "-"),
+                                    product_name: String(
+                                        m.product_name || "-",
+                                    ),
+                                    size: String(m.size || "-"),
+                                    color: String(m.color || "-"),
+                                    qty: entryQty,
+                                    hpp_unit: hppUnit,
+                                    hpp_subtotal: hppSub,
+                                });
+                                og.total_qty += entryQty;
+                                og.total_hpp += hppSub;
+                            }
                         });
                     }
 
@@ -1269,6 +1491,23 @@
             formItems = consolidateFormItems(accumulatedMatchedItems);
             missingSkusList = Array.from(missingMap.values());
             resiList = Array.from(resiMap.values());
+            orderBreakdownList = Array.from(orderGroupMap.values())
+                .filter((og) => og.items.length > 0)
+                .map((og) => {
+                    const sellingPerPcs =
+                        og.total_qty > 0
+                            ? og.total_payment / og.total_qty
+                            : 0;
+                    const profitTotal = og.total_payment - og.total_hpp;
+                    const profitPerPcs =
+                        og.total_qty > 0 ? profitTotal / og.total_qty : 0;
+                    return {
+                        ...og,
+                        selling_per_pcs: sellingPerPcs,
+                        profit_total: profitTotal,
+                        profit_per_pcs: profitPerPcs,
+                    };
+                });
 
             importMatchedCount = formItems.length;
             importMissingCount = missingSkusList.length;
@@ -3889,6 +4128,29 @@
                 </div>
 
                 <div class="flex items-center gap-2 flex-wrap">
+                    {#if orderBreakdownList.length > 0}
+                        <div class="inline-flex items-center rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-950 p-0.5">
+                            <button
+                                type="button"
+                                onclick={() => (itemViewMode = 'per_sku')}
+                                class="px-3 py-1.5 text-xs font-bold rounded-lg transition-all cursor-pointer {itemViewMode === 'per_sku'
+                                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-700'}"
+                            >
+                                Per SKU ({formItems.length})
+                            </button>
+                            <button
+                                type="button"
+                                onclick={() => (itemViewMode = 'per_order')}
+                                class="px-3 py-1.5 text-xs font-bold rounded-lg transition-all cursor-pointer {itemViewMode === 'per_order'
+                                    ? 'bg-indigo-600 text-white shadow-xs'
+                                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-700'}"
+                            >
+                                Per Order ID ({orderBreakdownList.length})
+                            </button>
+                        </div>
+                    {/if}
+
                     {#if deficitItems.length > 0}
                         <button
                             type="button"
@@ -3930,6 +4192,95 @@
                 </div>
             </div>
 
+            {#if itemViewMode === 'per_order' && orderBreakdownList.length > 0}
+                <div class="space-y-4">
+                    {#each orderBreakdownList as order, oIdx (order.order_key)}
+                        <div class="rounded-2xl border border-indigo-200/80 dark:border-indigo-900/70 bg-slate-50/50 dark:bg-slate-950/40 overflow-hidden">
+                            <!-- Order Header -->
+                            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-4 py-3 bg-indigo-50/80 dark:bg-indigo-950/40 border-b border-indigo-200/60 dark:border-indigo-900/60">
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <span class="rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-extrabold text-white">
+                                        Order {oIdx + 1}
+                                    </span>
+                                    <span class="font-mono text-xs font-black text-slate-900 dark:text-slate-100">
+                                        {order.order_id}
+                                    </span>
+                                    {#if order.no_resi}
+                                        <span class="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                                            · Resi: {order.no_resi}
+                                        </span>
+                                    {/if}
+                                    <span class="rounded-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-2 py-0.5 text-[10px] font-bold text-slate-600 dark:text-slate-300">
+                                        {order.total_qty} pcs
+                                    </span>
+                                </div>
+
+                                <div class="text-right">
+                                    <span class="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 block">Total Penjualan Order</span>
+                                    <span class="text-sm font-black text-emerald-600 dark:text-emerald-400">
+                                        {formatRupiah(order.total_payment)}
+                                    </span>
+                                </div>
+                            </div>
+
+                            <!-- Items Table for this Order -->
+                            <div class="overflow-x-auto bg-white dark:bg-slate-900">
+                                <table class="w-full text-left text-xs">
+                                    <thead class="bg-slate-50 dark:bg-slate-950 text-slate-500 uppercase text-[10px] font-bold border-b border-slate-100 dark:border-slate-800">
+                                        <tr>
+                                            <th class="px-4 py-2">SKU</th>
+                                            <th class="px-4 py-2">Produk</th>
+                                            <th class="px-4 py-2 text-center">Size</th>
+                                            <th class="px-4 py-2 text-center">Qty</th>
+                                            <th class="px-4 py-2 text-right">HPP / pcs</th>
+                                            <th class="px-4 py-2 text-right">Subtotal HPP</th>
+                                            <th class="px-4 py-2 text-right">Harga Jual / pcs</th>
+                                            <th class="px-4 py-2 text-right">Est. Profit / pcs</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
+                                        {#each order.items as oItem}
+                                            {@const itemProfitPerPcs = order.selling_per_pcs - oItem.hpp_unit}
+                                            <tr class="hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
+                                                <td class="px-4 py-2 font-mono font-bold text-indigo-700 dark:text-indigo-300">{oItem.sku}</td>
+                                                <td class="px-4 py-2 font-medium text-slate-800 dark:text-slate-100">
+                                                    {oItem.product_name}
+                                                    <span class="block text-[10px] text-slate-400">{oItem.color}</span>
+                                                </td>
+                                                <td class="px-4 py-2 text-center font-bold">{oItem.size}</td>
+                                                <td class="px-4 py-2 text-center font-bold">{oItem.qty} pcs</td>
+                                                <td class="px-4 py-2 text-right text-slate-600 dark:text-slate-300">{formatRupiah(oItem.hpp_unit)}</td>
+                                                <td class="px-4 py-2 text-right font-bold text-slate-800 dark:text-slate-100">{formatRupiah(oItem.hpp_subtotal)}</td>
+                                                <td class="px-4 py-2 text-right font-bold text-emerald-600 dark:text-emerald-400">{formatRupiah(order.selling_per_pcs)}</td>
+                                                <td class="px-4 py-2 text-right font-bold {itemProfitPerPcs < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-indigo-600 dark:text-indigo-400'}">
+                                                    {formatRupiah(itemProfitPerPcs)}
+                                                </td>
+                                            </tr>
+                                        {/each}
+                                    </tbody>
+                                </table>
+                            </div>
+
+                            <!-- Order Profit Summary Footer -->
+                            <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 bg-slate-50 dark:bg-slate-950/70 border-t border-slate-200/70 dark:border-slate-800 text-xs">
+                                <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-slate-600 dark:text-slate-300">
+                                    <span>Subtotal HPP: <strong class="text-slate-900 dark:text-white">{formatRupiah(order.total_hpp)}</strong></span>
+                                    <span>Harga Jual / pcs: <strong class="text-emerald-600 dark:text-emerald-400">{formatRupiah(order.selling_per_pcs)}</strong></span>
+                                </div>
+                                <div class="flex items-center gap-2">
+                                    <span class="text-slate-500 dark:text-slate-400">Estimasi Profit:</span>
+                                    <span class="font-black {order.profit_total < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-indigo-600 dark:text-indigo-400'}">
+                                        {formatRupiah(order.profit_total)}
+                                    </span>
+                                    <span class="rounded-md px-2 py-0.5 text-[10px] font-bold {order.profit_per_pcs < 0 ? 'bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300' : 'bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300'}">
+                                        {formatRupiah(order.profit_per_pcs)} / pcs
+                                    </span>
+                                </div>
+                            </div>
+                        </div>
+                    {/each}
+                </div>
+            {:else}
             <!-- Loop Grouped Sellers -->
             {#each groupedBySeller() as group}
                 <div
@@ -4504,6 +4855,7 @@
                     </button>
                 </div>
             {/if}
+            {/if}
         </div>
 
         <!-- Section 5: Resi & Order Summary Preview Table -->
@@ -4592,6 +4944,9 @@
                                 <th class="p-2.5 min-w-[200px]"
                                     >No. Resi Marketplace</th
                                 >
+                                <th class="p-2.5 min-w-[220px]"
+                                    >Detail SKU (Cek Manual)</th
+                                >
                                 <th class="p-2.5 text-right min-w-[180px]"
                                     >Nilai Pembayaran (Rp)</th
                                 >
@@ -4602,6 +4957,10 @@
                             class="divide-y divide-slate-100 dark:divide-slate-800"
                         >
                             {#each paginatedResis as r, idx}
+                                {@const rowKey = getResiRowKey(r, (resiPage - 1) * resiPerPage + idx)}
+                                {@const rawLines = r.raw_lines ?? []}
+                                {@const rawTotalQty = rawLines.reduce((sum, l) => sum + (Number(l.qty) || 0), 0)}
+                                {@const isExpanded = !!expandedResiKeys[rowKey]}
                                 <tr
                                     class="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
                                 >
@@ -4626,6 +4985,34 @@
                                             placeholder="No. Resi Pengiriman"
                                             class="w-full px-2.5 py-1.5 text-xs font-mono bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/50"
                                         />
+                                    </td>
+                                    <td class="p-2">
+                                        {#if rawLines.length > 0}
+                                            <button
+                                                type="button"
+                                                onclick={() => toggleResiExpand(rowKey)}
+                                                class="w-full text-left rounded-lg border border-slate-200/80 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2.5 py-1.5 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 transition-colors cursor-pointer"
+                                            >
+                                                <div class="flex items-center justify-between gap-2">
+                                                    <span class="font-mono font-bold text-[11px] text-indigo-700 dark:text-indigo-300 truncate">
+                                                        {rawLines[0].sku}
+                                                        {#if rawLines.length > 1}
+                                                            <span class="text-slate-400">+{rawLines.length - 1} lain</span>
+                                                        {/if}
+                                                    </span>
+                                                    <span class="text-[10px] font-bold text-slate-500 shrink-0">
+                                                        {rawTotalQty} item
+                                                    </span>
+                                                </div>
+                                                {#if rawLines[0].variation}
+                                                    <span class="block text-[10px] text-slate-500 truncate mt-0.5">
+                                                        {rawLines[0].variation}
+                                                    </span>
+                                                {/if}
+                                            </button>
+                                        {:else}
+                                            <span class="text-[11px] text-slate-400 italic">-</span>
+                                        {/if}
                                     </td>
                                     <td class="p-2 text-right">
                                         <div
@@ -4666,10 +5053,38 @@
                                         </button>
                                     </td>
                                 </tr>
+                                {#if isExpanded && rawLines.length > 0}
+                                    <tr>
+                                        <td colspan="6" class="bg-indigo-50/50 dark:bg-indigo-950/20 px-4 py-2.5">
+                                            <div class="text-[11px] font-bold text-indigo-700 dark:text-indigo-300 mb-1.5">
+                                                Rincian Order {r.order_id || r.no_resi} ({rawLines.length} baris dari JSON):
+                                            </div>
+                                            <div class="space-y-1">
+                                                {#each rawLines as line}
+                                                    <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200/70 dark:border-slate-800 px-3 py-1.5 text-[11px]">
+                                                        <div class="min-w-0">
+                                                            <span class="font-mono font-bold text-slate-800 dark:text-slate-100">{line.sku}</span>
+                                                            {#if line.variation}
+                                                                <span class="ml-1.5 rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 dark:text-slate-300">{line.variation}</span>
+                                                            {/if}
+                                                            {#if line.product_name}
+                                                                <span class="block text-[10px] text-slate-400 truncate max-w-md">{line.product_name}</span>
+                                                            {/if}
+                                                        </div>
+                                                        <div class="flex items-center gap-3 shrink-0">
+                                                            <span class="font-bold text-slate-600 dark:text-slate-300">{line.qty} pcs/paket</span>
+                                                            <span class="font-bold text-emerald-600 dark:text-emerald-400">{formatRupiah(line.payment)}</span>
+                                                        </div>
+                                                    </div>
+                                                {/each}
+                                            </div>
+                                        </td>
+                                    </tr>
+                                {/if}
                             {:else}
                                 <tr>
                                     <td
-                                        colspan="5"
+                                        colspan="6"
                                         class="p-6 text-center text-slate-400 italic"
                                     >
                                         {#if resiSearch.trim()}
@@ -4690,11 +5105,11 @@
                                     class="border-t-2 border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-900/80 font-bold text-xs"
                                 >
                                     <td
-                                        colspan="3"
+                                        colspan="4"
                                         class="p-3 text-right text-slate-600 dark:text-slate-300"
                                     >
                                         Total Nilai Pencairan ({resiList.length}
-                                        Transaksi):
+                                        Order):
                                     </td>
                                     <td class="p-3 text-right">
                                         <span
@@ -4704,6 +5119,24 @@
                                                 : 'text-emerald-600 dark:text-emerald-400'}"
                                         >
                                             {formatRupiah(totalResiPayment)}
+                                        </span>
+                                    </td>
+                                    <td></td>
+                                </tr>
+                                <tr
+                                    class="border-t border-slate-200/70 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/60 text-xs"
+                                >
+                                    <td
+                                        colspan="4"
+                                        class="px-3 py-2 text-right font-medium text-slate-500 dark:text-slate-400"
+                                    >
+                                        Total HPP Item / Estimasi Laba Kotor (sebelum Ads):
+                                    </td>
+                                    <td class="px-3 py-2 text-right">
+                                        <span class="font-semibold text-slate-600 dark:text-slate-300">{formatRupiah(liveTotalHpp)}</span>
+                                        <span class="mx-1 text-slate-400">/</span>
+                                        <span class="font-black {totalResiPayment - liveTotalHpp < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-indigo-600 dark:text-indigo-400'}">
+                                            {formatRupiah(totalResiPayment - liveTotalHpp)}
                                         </span>
                                     </td>
                                     <td></td>

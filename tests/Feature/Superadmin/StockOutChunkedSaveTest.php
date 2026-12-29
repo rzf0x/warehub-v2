@@ -599,4 +599,106 @@ class StockOutChunkedSaveTest extends TestCase
         $this->assertCount(1, $missing);
         $this->assertSame('UNKNOWN-SKU-99', $missing[0]['sku']);
     }
+
+    public function test_zero_payment_resis_do_not_wipe_out_item_selling_prices(): void
+    {
+        $fx = $this->seedBaseFixtures();
+
+        $token = $this->actingAs($fx['user'])->postJson(route('superadmin.warehouse.stock-out.save-init'), [
+            'warehouse_id' => $fx['warehouse']->id,
+            'store_id' => $fx['store']->id,
+            'period_id' => $fx['period']->id,
+            'date' => '2026-11-26',
+            'total_selling_price' => 120000,
+        ])->json('token');
+
+        $this->actingAs($fx['user'])->postJson(route('superadmin.warehouse.stock-out.save-chunk'), [
+            'token' => $token,
+            'type' => 'items',
+            'lines' => ["{$fx['varA']->id}|{$fx['konveksi']->id}|2|30000|60000"],
+        ])->assertOk();
+
+        $this->actingAs($fx['user'])->postJson(route('superadmin.warehouse.stock-out.save-chunk'), [
+            'token' => $token,
+            'type' => 'resis',
+            'lines' => ["ORD-ZERO-1\tRESI-ZERO-1\t0"],
+        ])->assertOk();
+
+        $commitRes = $this->actingAs($fx['user'])->postJson(route('superadmin.warehouse.stock-out.save-commit'), [
+            'token' => $token,
+        ])->assertOk()->assertJson(['success' => true]);
+
+        $stockOut = StockOut::with('items')->findOrFail($commitRes->json('stock_out_id'));
+        $this->assertEquals(120000.0, (float) $stockOut->total_selling_price);
+        $this->assertEquals(60000.0, (float) $stockOut->items->first()->selling_price);
+    }
+
+    public function test_scale_ratio_rounding_drift_is_absorbed_on_last_item(): void
+    {
+        $fx = $this->seedBaseFixtures();
+
+        // 3 items each qty=1, selling_price=10000 (raw sum = 30000), scaled to total=10000
+        // Naive round(10000/3, 2) = 3333.33 -> 3333.33 * 3 = 9999.99 (0.01 drift)
+        // With drift absorption: 3333.33 + 3333.33 + 3333.34 = 10000.00 exact!
+        $token = $this->actingAs($fx['user'])->postJson(route('superadmin.warehouse.stock-out.save-init'), [
+            'warehouse_id' => $fx['warehouse']->id,
+            'store_id' => $fx['store']->id,
+            'period_id' => $fx['period']->id,
+            'date' => '2026-11-26',
+            'total_selling_price' => 10000,
+        ])->json('token');
+
+        $this->actingAs($fx['user'])->postJson(route('superadmin.warehouse.stock-out.save-chunk'), [
+            'token' => $token,
+            'type' => 'items',
+            'lines' => [
+                "{$fx['varA']->id}|{$fx['konveksi']->id}|1|5000|10000",
+                "{$fx['varB']->id}|{$fx['konveksi']->id}|1|5000|10000",
+                "{$fx['bundleVar']->id}|{$fx['konveksi']->id}|1|5000|10000",
+            ],
+        ])->assertOk();
+
+        $commitRes = $this->actingAs($fx['user'])->postJson(route('superadmin.warehouse.stock-out.save-commit'), [
+            'token' => $token,
+        ])->assertOk()->assertJson(['success' => true]);
+
+        $stockOut = StockOut::with('items')->findOrFail($commitRes->json('stock_out_id'));
+        $itemSum = round($stockOut->items->sum(fn ($it) => (float) $it->selling_price * (int) $it->qty), 2);
+        $this->assertEquals(10000.0, (float) $stockOut->total_selling_price);
+        $this->assertEquals(10000.0, $itemSum);
+    }
+
+    public function test_duplicate_identical_items_are_merged_and_negative_stock_returns_warning(): void
+    {
+        $fx = $this->seedBaseFixtures();
+
+        $token = $this->actingAs($fx['user'])->postJson(route('superadmin.warehouse.stock-out.save-init'), [
+            'warehouse_id' => $fx['warehouse']->id,
+            'store_id' => $fx['store']->id,
+            'period_id' => $fx['period']->id,
+            'date' => '2026-11-26',
+        ])->json('token');
+
+        // Send 2 identical lines for varA (60 + 50 = 110, exceeding initial stock of 100 -> -10 warning)
+        $this->actingAs($fx['user'])->postJson(route('superadmin.warehouse.stock-out.save-chunk'), [
+            'token' => $token,
+            'type' => 'items',
+            'lines' => [
+                "{$fx['varA']->id}|{$fx['konveksi']->id}|60|30000|60000",
+                "{$fx['varA']->id}|{$fx['konveksi']->id}|50|30000|60000",
+            ],
+        ])->assertOk();
+
+        $commitRes = $this->actingAs($fx['user'])->postJson(route('superadmin.warehouse.stock-out.save-commit'), [
+            'token' => $token,
+        ])->assertOk()->assertJson(['success' => true]);
+
+        $stockOut = StockOut::with('items')->findOrFail($commitRes->json('stock_out_id'));
+        $this->assertCount(1, $stockOut->items);
+        $this->assertSame(110, (int) $stockOut->items->first()->qty);
+        $this->assertSame(-10, (int) Stock::where('warehouse_id', $fx['warehouse']->id)->where('product_variant_id', $fx['varA']->id)->value('qty'));
+        $this->assertCount(1, $commitRes->json('negative_stock_warnings'));
+        $this->assertSame($fx['varA']->id, $commitRes->json('negative_stock_warnings.0.variant_id'));
+        $this->assertSame(-10, $commitRes->json('negative_stock_warnings.0.qty_after'));
+    }
 }

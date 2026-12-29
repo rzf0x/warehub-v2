@@ -170,6 +170,515 @@ class SellerDebtController extends Controller
         ]);
     }
 
+    public function sizeDetail(Seller $seller, Request $request)
+    {
+        // Enforce UUID in URL for security (only if uuid column exists and is populated)
+        if (! empty($seller->uuid) && $request->segment(4) === (string) $seller->id) {
+            return redirect()->to(str_replace('/seller-debt/' . $seller->id, '/seller-debt/' . $seller->uuid, $request->getRequestUri()));
+        }
+
+        $periodId = $request->input('period_id');
+
+        $seller->load('brand:id,name');
+        $seller->loadCount(['products', 'stores']);
+
+        $sizeData = $this->buildSellerSizeStockBreakdown($seller, $periodId !== null && $periodId !== '' ? (string) $periodId : null);
+
+        return Inertia::render('Superadmin/Finance/SellerDebt/SizeDetail', [
+            'seller' => $seller,
+            'sizeBreakdown' => $sizeData['sizes'],
+            'sizeBreakdownSummary' => $sizeData['summary'],
+            'periods' => Period::select('id', 'name')->get(),
+            'filters' => [
+                'period_id' => $periodId,
+            ],
+        ]);
+    }
+
+    /**
+     * Lazy-loaded JSON list of Stock In & Stock Out documents that contain a specific variant
+     * so admins can jump straight to the edit page to fix negative Sisa Qty / Sisa Bon.
+     */
+    public function sizeVariantTransactions(Seller $seller, Request $request)
+    {
+        $variantId = (int) $request->input('variant_id');
+        $periodId = $request->input('period_id');
+        $periodFilter = $periodId !== null && $periodId !== '' ? (string) $periodId : null;
+
+        if ($variantId <= 0) {
+            return response()->json(['stock_ins' => [], 'stock_outs' => []]);
+        }
+
+        $stockIns = DB::table('stock_in_items as sii')
+            ->join('stock_ins as si', 'si.id', '=', 'sii.stock_in_id')
+            ->join('product_variants as pv', 'pv.id', '=', 'sii.product_variant_id')
+            ->join('products as p', 'p.id', '=', 'pv.product_id')
+            ->leftJoin('periods as per', 'per.id', '=', 'si.period_id')
+            ->where('p.seller_id', $seller->id)
+            ->where('sii.product_variant_id', $variantId)
+            ->when($periodFilter, fn ($q) => $q->where('si.period_id', $periodFilter))
+            ->selectRaw('
+                si.id,
+                si.invoice_number,
+                si.date,
+                COALESCE(per.name, "-") as period_name,
+                SUM(sii.qty) as qty,
+                AVG(sii.price) as unit_price,
+                SUM(sii.qty * sii.price) as subtotal_hpp
+            ')
+            ->groupBy('si.id', 'si.invoice_number', 'si.date', 'per.name')
+            ->orderByDesc('si.date')
+            ->orderByDesc('si.id')
+            ->get()
+            ->map(fn ($row) => [
+                'id' => (int) $row->id,
+                'ref' => (string) ($row->invoice_number ?? "Stock In #{$row->id}"),
+                'date' => (string) ($row->date ?? ''),
+                'period_name' => (string) $row->period_name,
+                'qty' => (int) $row->qty,
+                'unit_price' => (float) $row->unit_price,
+                'subtotal_hpp' => (float) $row->subtotal_hpp,
+                'source' => 'single',
+                'edit_url' => "/superadmin/warehouse/stock-in/{$row->id}/edit",
+            ])
+            ->values();
+
+        $bundleQtyCol = \Illuminate\Support\Facades\Schema::hasColumn('bundle_items', 'quantity') ? 'quantity' : 'qty';
+
+        $singleOuts = DB::table('stock_out_items as soi')
+            ->join('stock_outs as so', 'so.id', '=', 'soi.stock_out_id')
+            ->join('product_variants as pv', 'pv.id', '=', 'soi.product_variant_id')
+            ->join('products as p', 'p.id', '=', 'pv.product_id')
+            ->leftJoin('stores as st', 'st.id', '=', 'so.store_id')
+            ->leftJoin('periods as per', 'per.id', '=', 'so.period_id')
+            ->where('p.seller_id', $seller->id)
+            ->where('soi.product_variant_id', $variantId)
+            ->where(function ($q) {
+                $q->where('p.product_type', '!=', 'bundle')
+                    ->orWhereNull('p.product_type');
+            })
+            ->when($periodFilter, fn ($q) => $q->where('so.period_id', $periodFilter))
+            ->selectRaw('
+                so.id,
+                COALESCE(st.store_name, "Penjualan Umum") as store_name,
+                so.date,
+                COALESCE(per.name, "-") as period_name,
+                soi.qty as qty,
+                soi.price as unit_price,
+                (soi.qty * soi.price) as subtotal_hpp,
+                "single" as source
+            ');
+
+        $bundleOuts = DB::table('stock_out_items as soi')
+            ->join('stock_outs as so', 'so.id', '=', 'soi.stock_out_id')
+            ->join('product_variants as pv', 'pv.id', '=', 'soi.product_variant_id')
+            ->join('products as p', 'p.id', '=', 'pv.product_id')
+            ->join('bundle_items as bi', 'bi.bundle_variant_id', '=', 'pv.id')
+            ->join('product_variants as cpv', 'cpv.id', '=', 'bi.component_variant_id')
+            ->leftJoin('stores as st', 'st.id', '=', 'so.store_id')
+            ->leftJoin('periods as per', 'per.id', '=', 'so.period_id')
+            ->where('p.seller_id', $seller->id)
+            ->where('p.product_type', '=', 'bundle')
+            ->where('cpv.id', $variantId)
+            ->when($periodFilter, fn ($q) => $q->where('so.period_id', $periodFilter))
+            ->selectRaw("
+                so.id,
+                COALESCE(st.store_name, \"Penjualan Umum\") as store_name,
+                so.date,
+                COALESCE(per.name, \"-\") as period_name,
+                (soi.qty * bi.{$bundleQtyCol}) as qty,
+                COALESCE(cpv.price, 0) as unit_price,
+                (soi.qty * bi.{$bundleQtyCol} * cpv.price) as subtotal_hpp,
+                \"bundle\" as source
+            ");
+
+        $stockOuts = DB::query()
+            ->fromSub($singleOuts->unionAll($bundleOuts), 'tx_out')
+            ->selectRaw('
+                id,
+                store_name,
+                date,
+                period_name,
+                source,
+                SUM(qty) as qty,
+                AVG(unit_price) as unit_price,
+                SUM(subtotal_hpp) as subtotal_hpp
+            ')
+            ->groupBy('id', 'store_name', 'date', 'period_name', 'source')
+            ->orderByDesc('date')
+            ->orderByDesc('id')
+            ->get()
+            ->map(fn ($row) => [
+                'id' => (int) $row->id,
+                'ref' => (string) $row->store_name,
+                'date' => (string) ($row->date ?? ''),
+                'period_name' => (string) $row->period_name,
+                'qty' => (int) $row->qty,
+                'unit_price' => (float) $row->unit_price,
+                'subtotal_hpp' => (float) $row->subtotal_hpp,
+                'source' => (string) $row->source,
+                'edit_url' => "/superadmin/warehouse/stock-out/{$row->id}/edit",
+            ])
+            ->values();
+
+        return response()->json([
+            'stock_ins' => $stockIns,
+            'stock_outs' => $stockOuts,
+        ]);
+    }
+
+    /**
+     * Build mutation-based Sisa Bon (Stock In - Stock Out, including bundle expansion)
+     * grouped by apparel size for a seller, plus current physical stock from `stocks` for comparison.
+     *
+     * @return array{sizes: array<int, array<string, mixed>>, summary: array<string, int|float>}
+     */
+    private function buildSellerSizeStockBreakdown(Seller $seller, ?string $periodId = null): array
+    {
+        // 1. Stock In aggregated per variant
+        $stockInGrouped = DB::table('stock_in_items as sii')
+            ->join('stock_ins as si', 'si.id', '=', 'sii.stock_in_id')
+            ->join('product_variants as pv', 'pv.id', '=', 'sii.product_variant_id')
+            ->join('products as p', 'p.id', '=', 'pv.product_id')
+            ->where('p.seller_id', $seller->id)
+            ->when($periodId, fn ($q) => $q->where('si.period_id', $periodId))
+            ->selectRaw('
+                pv.id as variant_id,
+                pv.sku,
+                p.product_name,
+                pv.size,
+                pv.color,
+                COALESCE(pv.price, 0) as variant_price,
+                COALESCE(sii.konveksi_id, p.konveksi_id, 0) as konveksi_id,
+                AVG(sii.price) as avg_price,
+                SUM(sii.qty) as in_qty,
+                SUM(sii.qty * sii.price) as in_hpp
+            ')
+            ->groupBy(
+                'pv.id',
+                'pv.sku',
+                'p.product_name',
+                'pv.size',
+                'pv.color',
+                'pv.price',
+                DB::raw('COALESCE(sii.konveksi_id, p.konveksi_id, 0)')
+            )
+            ->get();
+
+        // 2. Stock Out (Single + Bundle expanded) aggregated per variant
+        $stockOutSingleQuery = DB::table('stock_out_items as soi')
+            ->join('stock_outs as so', 'so.id', '=', 'soi.stock_out_id')
+            ->join('product_variants as pv', 'pv.id', '=', 'soi.product_variant_id')
+            ->join('products as p', 'p.id', '=', 'pv.product_id')
+            ->where('p.seller_id', $seller->id)
+            ->where(function ($q) {
+                $q->where('p.product_type', '!=', 'bundle')
+                    ->orWhereNull('p.product_type');
+            })
+            ->when($periodId, fn ($q) => $q->where('so.period_id', $periodId))
+            ->selectRaw('
+                pv.id as variant_id,
+                pv.sku,
+                p.product_name,
+                pv.size,
+                pv.color,
+                COALESCE(pv.price, 0) as variant_price,
+                COALESCE(soi.konveksi_id, p.konveksi_id, 0) as konveksi_id,
+                CASE WHEN soi.price > 0 THEN soi.price ELSE COALESCE(pv.price, 0) END as unit_price,
+                soi.qty as out_qty,
+                (soi.qty * soi.price) as out_hpp
+            ');
+
+        $bundleQtyCol = \Illuminate\Support\Facades\Schema::hasColumn('bundle_items', 'quantity') ? 'quantity' : 'qty';
+
+        $stockOutBundleQuery = DB::table('stock_out_items as soi')
+            ->join('stock_outs as so', 'so.id', '=', 'soi.stock_out_id')
+            ->join('product_variants as pv', 'pv.id', '=', 'soi.product_variant_id')
+            ->join('products as p', 'p.id', '=', 'pv.product_id')
+            ->join('bundle_items as bi', 'bi.bundle_variant_id', '=', 'pv.id')
+            ->join('product_variants as cpv', 'cpv.id', '=', 'bi.component_variant_id')
+            ->join('products as cp', 'cp.id', '=', 'cpv.product_id')
+            ->where('p.seller_id', $seller->id)
+            ->where('p.product_type', '=', 'bundle')
+            ->when($periodId, fn ($q) => $q->where('so.period_id', $periodId))
+            ->selectRaw("
+                cpv.id as variant_id,
+                cpv.sku,
+                cp.product_name,
+                cpv.size,
+                cpv.color,
+                COALESCE(cpv.price, 0) as variant_price,
+                COALESCE(cp.konveksi_id, 0) as konveksi_id,
+                COALESCE(cpv.price, 0) as unit_price,
+                (soi.qty * bi.{$bundleQtyCol}) as out_qty,
+                (soi.qty * bi.{$bundleQtyCol} * cpv.price) as out_hpp
+            ");
+
+        $stockOutGrouped = DB::query()
+            ->fromSub($stockOutSingleQuery->unionAll($stockOutBundleQuery), 'combined_out')
+            ->selectRaw('
+                variant_id,
+                sku,
+                product_name,
+                size,
+                color,
+                variant_price,
+                konveksi_id,
+                AVG(unit_price) as avg_price,
+                SUM(out_qty) as out_qty,
+                SUM(out_hpp) as out_hpp
+            ')
+            ->groupBy('variant_id', 'sku', 'product_name', 'size', 'color', 'variant_price', 'konveksi_id')
+            ->get();
+
+        // 3. Merge into variant map keyed by variant_id
+        $variantMap = [];
+        $konveksiIds = [];
+
+        foreach ($stockInGrouped as $row) {
+            $vid = (int) $row->variant_id;
+            $kid = (int) $row->konveksi_id;
+            if ($kid > 0) {
+                $konveksiIds[$kid] = true;
+            }
+
+            if (! isset($variantMap[$vid])) {
+                $variantMap[$vid] = [
+                    'variant_id' => $vid,
+                    'sku' => (string) $row->sku,
+                    'product_name' => (string) $row->product_name,
+                    'size' => (string) ($row->size ?? ''),
+                    'color' => (string) ($row->color ?? '-'),
+                    'unit_hpp' => (float) ($row->avg_price > 0 ? $row->avg_price : $row->variant_price),
+                    'konveksi_id' => $kid,
+                    'in_qty' => 0,
+                    'in_hpp' => 0.0,
+                    'out_qty' => 0,
+                    'out_hpp' => 0.0,
+                    'current_stock' => 0,
+                ];
+            }
+
+            $variantMap[$vid]['in_qty'] += (int) $row->in_qty;
+            $variantMap[$vid]['in_hpp'] += (float) $row->in_hpp;
+            if ($variantMap[$vid]['konveksi_id'] === 0 && $kid > 0) {
+                $variantMap[$vid]['konveksi_id'] = $kid;
+            }
+            if ((float) $row->avg_price > 0) {
+                $variantMap[$vid]['unit_hpp'] = (float) $row->avg_price;
+            }
+        }
+
+        foreach ($stockOutGrouped as $row) {
+            $vid = (int) $row->variant_id;
+            $kid = (int) $row->konveksi_id;
+            if ($kid > 0) {
+                $konveksiIds[$kid] = true;
+            }
+
+            if (! isset($variantMap[$vid])) {
+                $variantMap[$vid] = [
+                    'variant_id' => $vid,
+                    'sku' => (string) $row->sku,
+                    'product_name' => (string) $row->product_name,
+                    'size' => (string) ($row->size ?? ''),
+                    'color' => (string) ($row->color ?? '-'),
+                    'unit_hpp' => (float) ($row->avg_price > 0 ? $row->avg_price : $row->variant_price),
+                    'konveksi_id' => $kid,
+                    'in_qty' => 0,
+                    'in_hpp' => 0.0,
+                    'out_qty' => 0,
+                    'out_hpp' => 0.0,
+                    'current_stock' => 0,
+                ];
+            }
+
+            $variantMap[$vid]['out_qty'] += (int) $row->out_qty;
+            $variantMap[$vid]['out_hpp'] += (float) $row->out_hpp;
+            if ($variantMap[$vid]['konveksi_id'] === 0 && $kid > 0) {
+                $variantMap[$vid]['konveksi_id'] = $kid;
+            }
+            if ($variantMap[$vid]['unit_hpp'] <= 0 && (float) $row->avg_price > 0) {
+                $variantMap[$vid]['unit_hpp'] = (float) $row->avg_price;
+            }
+        }
+
+        // 4. Attach current physical stock from `stocks` table for reference comparison
+        if (! empty($variantMap)) {
+            $physicalStocks = DB::table('stocks')
+                ->whereIn('product_variant_id', array_keys($variantMap))
+                ->selectRaw('product_variant_id, COALESCE(SUM(qty), 0) as qty')
+                ->groupBy('product_variant_id')
+                ->pluck('qty', 'product_variant_id');
+
+            foreach ($physicalStocks as $vid => $qty) {
+                if (isset($variantMap[(int) $vid])) {
+                    $variantMap[(int) $vid]['current_stock'] = (int) $qty;
+                }
+            }
+        }
+
+        // 5. Fetch konveksi names
+        $konveksiNames = empty($konveksiIds)
+            ? []
+            : \App\Models\Konveksi::whereIn('id', array_keys($konveksiIds))
+                ->pluck('name', 'id')
+                ->all();
+
+        $sizeRankMap = [
+            'XXS' => 1,
+            'XS' => 2,
+            'S' => 3,
+            'M' => 4,
+            'ML' => 5,
+            'M-L' => 5,
+            'L' => 6,
+            'L-XL' => 7,
+            'XL' => 8,
+            'XXL' => 9,
+            '2XL' => 9,
+            'XXXL' => 10,
+            '3XL' => 10,
+            'XXXXL' => 11,
+            '4XL' => 11,
+            'XXXXXL' => 12,
+            '5XL' => 12,
+            '6XL' => 13,
+            '7XL' => 14,
+            '8XL' => 15,
+            'STANDAR' => 50,
+            'STANDARD' => 50,
+            'ALL SIZE' => 51,
+            'ALLSIZE' => 51,
+            'JUMBO' => 52,
+        ];
+
+        $getSizeRank = static function (string $size) use ($sizeRankMap): int {
+            $norm = strtoupper(trim((string) preg_replace('/\s+/', ' ', $size)));
+            if (isset($sizeRankMap[$norm])) {
+                return $sizeRankMap[$norm];
+            }
+            if ($norm === 'TANPA SIZE' || $norm === '-') {
+                return 950;
+            }
+            if (is_numeric($norm)) {
+                return 100 + (int) $norm;
+            }
+
+            return 900;
+        };
+
+        // 6. Group by normalized size
+        $grouped = [];
+        $grandInQty = 0;
+        $grandInHpp = 0.0;
+        $grandOutQty = 0;
+        $grandOutHpp = 0.0;
+        $grandStock = 0;
+        $grandDebt = 0.0;
+        $grandPhysicalStock = 0;
+        $grandSkus = 0;
+
+        foreach ($variantMap as $item) {
+            $rawSize = trim((string) preg_replace('/\s+/', ' ', $item['size']));
+            $sizeLabel = $rawSize !== '' ? strtoupper($rawSize) : 'TANPA SIZE';
+            $sisaQty = $item['in_qty'] - $item['out_qty'];
+            $sisaBon = $item['in_hpp'] - $item['out_hpp'];
+
+            if (! isset($grouped[$sizeLabel])) {
+                $grouped[$sizeLabel] = [
+                    'size' => $sizeLabel,
+                    'in_qty' => 0,
+                    'in_hpp' => 0.0,
+                    'out_qty' => 0,
+                    'out_hpp' => 0.0,
+                    'total_stock' => 0,
+                    'total_debt' => 0.0,
+                    'physical_stock' => 0,
+                    'sku_count' => 0,
+                    'variants' => [],
+                ];
+            }
+
+            $grouped[$sizeLabel]['in_qty'] += $item['in_qty'];
+            $grouped[$sizeLabel]['in_hpp'] += $item['in_hpp'];
+            $grouped[$sizeLabel]['out_qty'] += $item['out_qty'];
+            $grouped[$sizeLabel]['out_hpp'] += $item['out_hpp'];
+            $grouped[$sizeLabel]['total_stock'] += $sisaQty;
+            $grouped[$sizeLabel]['total_debt'] += $sisaBon;
+            $grouped[$sizeLabel]['physical_stock'] += $item['current_stock'];
+            $grouped[$sizeLabel]['sku_count']++;
+
+            $grouped[$sizeLabel]['variants'][] = [
+                'variant_id' => $item['variant_id'],
+                'sku' => $item['sku'],
+                'product_name' => $item['product_name'],
+                'size' => $sizeLabel,
+                'color' => $item['color'],
+                'konveksi_name' => $konveksiNames[$item['konveksi_id']] ?? 'Tanpa Konveksi',
+                'unit_hpp' => $item['unit_hpp'],
+                'in_qty' => $item['in_qty'],
+                'in_hpp' => $item['in_hpp'],
+                'out_qty' => $item['out_qty'],
+                'out_hpp' => $item['out_hpp'],
+                'sisa_qty' => $sisaQty,
+                'subtotal_debt' => $sisaBon,
+                'current_stock' => $item['current_stock'],
+            ];
+
+            $grandInQty += $item['in_qty'];
+            $grandInHpp += $item['in_hpp'];
+            $grandOutQty += $item['out_qty'];
+            $grandOutHpp += $item['out_hpp'];
+            $grandStock += $sisaQty;
+            $grandDebt += $sisaBon;
+            $grandPhysicalStock += $item['current_stock'];
+            $grandSkus++;
+        }
+
+        foreach ($grouped as &$bucket) {
+            usort($bucket['variants'], static function (array $a, array $b): int {
+                if ($a['subtotal_debt'] !== $b['subtotal_debt']) {
+                    return $b['subtotal_debt'] <=> $a['subtotal_debt'];
+                }
+
+                $nameCmp = strcasecmp($a['product_name'], $b['product_name']);
+                if ($nameCmp !== 0) {
+                    return $nameCmp;
+                }
+
+                return strnatcasecmp($a['sku'], $b['sku']);
+            });
+        }
+        unset($bucket);
+
+        $sizes = array_values($grouped);
+        usort($sizes, static function (array $a, array $b) use ($getSizeRank): int {
+            $rankA = $getSizeRank($a['size']);
+            $rankB = $getSizeRank($b['size']);
+            if ($rankA !== $rankB) {
+                return $rankA <=> $rankB;
+            }
+
+            return strnatcasecmp($a['size'], $b['size']);
+        });
+
+        return [
+            'sizes' => $sizes,
+            'summary' => [
+                'total_sizes' => count($sizes),
+                'total_in_qty' => $grandInQty,
+                'total_in_hpp' => $grandInHpp,
+                'total_out_qty' => $grandOutQty,
+                'total_out_hpp' => $grandOutHpp,
+                'total_stock' => $grandStock,
+                'total_debt' => $grandDebt,
+                'total_physical_stock' => $grandPhysicalStock,
+                'total_skus' => $grandSkus,
+            ],
+        ];
+    }
+
     public function exportPdf(Seller $seller, Request $request)
     {
         // Enforce UUID in URL for security (only if uuid column exists and is populated)
