@@ -303,6 +303,14 @@
 
             <div class="flex flex-wrap items-center gap-2">
                 <Link
+                    href="/superadmin/warehouse/stock-in/bulk-edit-faktur"
+                    class="inline-flex items-center gap-2 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/60 px-3.5 py-2.5 text-xs font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 transition-colors shadow-xs"
+                >
+                    <Edit2 class="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+                    Bulk Edit Faktur
+                </Link>
+
+                <Link
                     href="/superadmin/warehouse/stock-in/detail-per-periode"
                     class="inline-flex items-center gap-2 rounded-xl border border-[#E6007A]/25 dark:border-[#E6007A]/35 bg-[#E6007A]/5 dark:bg-[#E6007A]/15 px-3.5 py-2.5 text-xs font-semibold text-[#E6007A] dark:text-pink-300 hover:bg-[#E6007A]/10 dark:hover:bg-[#E6007A]/25 transition-colors shadow-xs"
                 >

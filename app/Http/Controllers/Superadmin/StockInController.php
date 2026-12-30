@@ -1210,4 +1210,133 @@ class StockInController extends Controller
             ],
         ]);
     }
+
+    public function bulkEditFaktur(Request $request)
+    {
+        ['periods' => $periods] = $this->getPeriodsWithActiveMeta();
+
+        $sellerId = $request->input('seller_id');
+        $sellerFilter = ($sellerId !== null && $sellerId !== '' && $sellerId !== 'all') ? (string) $sellerId : null;
+        $periodId = (string) $request->input('period_id', 'all');
+        $fakturStatus = (string) $request->input('faktur_status', 'all'); // all | empty | filled
+        $search = trim((string) $request->input('search', ''));
+
+        $stockInCols = $this->getTableColumns('stock_ins');
+        $hasNoFakturCol = isset($stockInCols['no_faktur']);
+
+        $sellers = Seller::active()
+            ->select('id', 'seller_name')
+            ->orderBy('seller_name')
+            ->get();
+
+        $invoices = [];
+        if ($sellerFilter !== null) {
+            $invoicesQuery = DB::table('stock_ins as si')
+                ->join('stock_in_items as sii', 'sii.stock_in_id', '=', 'si.id')
+                ->join('product_variants as pv', 'pv.id', '=', 'sii.product_variant_id')
+                ->join('products as p', 'p.id', '=', 'pv.product_id')
+                ->leftJoin('warehouses as w', 'w.id', '=', 'si.warehouse_id')
+                ->leftJoin('periods as per', 'per.id', '=', 'si.period_id')
+                ->where('p.seller_id', $sellerFilter)
+                ->when($periodId !== '' && $periodId !== 'all', fn ($q) => $q->where('si.period_id', $periodId))
+                ->when($hasNoFakturCol && $fakturStatus === 'empty', function ($q) {
+                    $q->where(function ($sub) {
+                        $sub->whereNull('si.no_faktur')->orWhere('si.no_faktur', '');
+                    });
+                })
+                ->when($hasNoFakturCol && $fakturStatus === 'filled', function ($q) {
+                    $q->whereNotNull('si.no_faktur')->where('si.no_faktur', '!=', '');
+                })
+                ->when($search !== '', function ($q) use ($search, $hasNoFakturCol) {
+                    $q->where(function ($sub) use ($search, $hasNoFakturCol) {
+                        $sub->where('si.invoice_number', 'like', "%{$search}%")
+                            ->when($hasNoFakturCol, fn ($fq) => $fq->orWhere('si.no_faktur', 'like', "%{$search}%"));
+                    });
+                });
+
+            $noFakturSelect = $hasNoFakturCol ? 'si.no_faktur' : 'NULL as no_faktur';
+            $groupCols = ['si.id', 'si.invoice_number', 'si.date', 'si.note', 'per.name'];
+            if ($hasNoFakturCol) {
+                $groupCols[] = 'si.no_faktur';
+            }
+
+            $invoices = $invoicesQuery
+                ->selectRaw("
+                    si.id,
+                    si.invoice_number,
+                    {$noFakturSelect},
+                    si.date,
+                    COALESCE(si.note, '-') as note,
+                    COALESCE(per.name, 'Tanpa Periode') as period_name,
+                    SUM(sii.qty) as total_qty,
+                    SUM(sii.qty * sii.price) as total_hpp
+                ")
+                ->groupBy($groupCols)
+                ->orderByDesc('si.date')
+                ->orderByDesc('si.id')
+                ->get()
+                ->map(fn ($row) => [
+                    'id' => (int) $row->id,
+                    'invoice_number' => (string) $row->invoice_number,
+                    'no_faktur' => (string) ($row->no_faktur ?? ''),
+                    'date' => (string) ($row->date ?? ''),
+                    'note' => (string) $row->note,
+                    'period_name' => (string) $row->period_name,
+                    'total_qty' => (int) $row->total_qty,
+                    'total_hpp' => (float) $row->total_hpp,
+                ])
+                ->values()
+                ->all();
+        }
+
+        return Inertia::render('Superadmin/Warehouse/StockIn/BulkEditFaktur', [
+            'sellers' => $sellers,
+            'periods' => $periods->map(fn ($p) => [
+                'id' => (int) $p->id,
+                'name' => (string) $p->name,
+                'is_active' => (bool) ($p->is_active ?? $p->is_public ?? false),
+            ])->values(),
+            'invoices' => $invoices,
+            'hasNoFakturCol' => $hasNoFakturCol,
+            'filters' => [
+                'seller_id' => $sellerFilter ?? '',
+                'period_id' => $periodId,
+                'faktur_status' => $fakturStatus,
+                'search' => $search,
+            ],
+        ]);
+    }
+
+    public function bulkUpdateFaktur(Request $request)
+    {
+        $stockInCols = $this->getTableColumns('stock_ins');
+        if (!isset($stockInCols['no_faktur'])) {
+            return redirect()->back()->with('error', 'Kolom no_faktur belum tersedia di database. Jalankan migrasi terlebih dahulu.');
+        }
+
+        $validated = $request->validate([
+            'updates' => ['required', 'array', 'min:1'],
+            'updates.*.id' => ['required', 'integer', 'exists:stock_ins,id'],
+            'updates.*.no_faktur' => ['nullable', 'string', 'max:100'],
+        ]);
+
+        $updatedCount = 0;
+        DB::transaction(function () use ($validated, &$updatedCount) {
+            foreach ($validated['updates'] as $row) {
+                $val = isset($row['no_faktur']) && trim((string) $row['no_faktur']) !== ''
+                    ? trim((string) $row['no_faktur'])
+                    : null;
+
+                DB::table('stock_ins')
+                    ->where('id', (int) $row['id'])
+                    ->update([
+                        'no_faktur' => $val,
+                        'updated_at' => now(),
+                    ]);
+                $updatedCount++;
+            }
+        });
+
+        return redirect()->back()->with('success', "Berhasil memperbarui No. Faktur untuk {$updatedCount} invoice Stock In.");
+    }
 }

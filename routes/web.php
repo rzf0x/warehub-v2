@@ -115,6 +115,8 @@ Route::middleware(['auth'])->group(function () {
             // FASE 3: Inventory Mutations
             // Stock In
             Route::get('stock-in/detail-per-periode', [StockInController::class, 'detailPerPeriode'])->name('stock-in.detail-per-periode');
+            Route::get('stock-in/bulk-edit-faktur', [StockInController::class, 'bulkEditFaktur'])->name('stock-in.bulk-edit-faktur');
+            Route::post('stock-in/bulk-edit-faktur', [StockInController::class, 'bulkUpdateFaktur'])->name('stock-in.bulk-update-faktur');
             Route::get('stock-in/seller-products', [StockInController::class, 'getSellerProducts'])->name('stock-in.seller-products');
             Route::get('stock-in/search-variants', [StockInController::class, 'searchVariants'])->name('stock-in.search-variants');
             Route::get('stock-in/report/pdf', [StockInController::class, 'exportReport'])->name('stock-in.report.pdf');
