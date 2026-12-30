@@ -62,8 +62,10 @@ class StockInController extends Controller
                 $q->whereHas('items', fn ($iq) => $iq->where('konveksi_id', $konveksiId));
             })
             ->when($search, function ($query, $s) {
-                $query->where(function ($q) use ($s) {
+                $stockInCols = $this->getTableColumns('stock_ins');
+                $query->where(function ($q) use ($s, $stockInCols) {
                     $q->where('invoice_number', 'like', "%{$s}%")
+                        ->when(isset($stockInCols['no_faktur']), fn ($fq) => $fq->orWhere('no_faktur', 'like', "%{$s}%"))
                         ->orWhere('note', 'like', "%{$s}%")
                         ->orWhereHas('warehouse', fn ($wh) => $wh->where('name', 'like', "%{$s}%"))
                         ->orWhereHas('items.konveksi', fn ($kv) => $kv->where('name', 'like', "%{$s}%"))
@@ -195,6 +197,7 @@ class StockInController extends Controller
                 'id' => $si->id,
                 'detail_key' => StockIn::encodeRouteKey((int) $si->id),
                 'invoice_number' => $si->invoice_number,
+                'no_faktur' => $si->no_faktur ?? null,
                 'date' => $si->date ? $si->date->format('Y-m-d') : '',
                 'note' => $si->note,
                 'warehouse' => $si->warehouse ? ['id' => $si->warehouse->id, 'name' => $si->warehouse->name] : null,
@@ -301,6 +304,7 @@ class StockInController extends Controller
                 'id' => $stockIn->id,
                 'detail_key' => StockIn::encodeRouteKey((int) $stockIn->id),
                 'invoice_number' => $stockIn->invoice_number,
+                'no_faktur' => $stockIn->no_faktur ?? null,
                 'date' => $stockIn->date ? $stockIn->date->format('Y-m-d') : '',
                 'note' => $stockIn->note,
                 'warehouse' => $stockIn->warehouse ? ['id' => $stockIn->warehouse->id, 'name' => $stockIn->warehouse->name] : null,
@@ -514,6 +518,7 @@ class StockInController extends Controller
                 'warehouse_id' => $stockIn->warehouse_id,
                 'period_id' => $stockIn->period_id,
                 'invoice_number' => $stockIn->invoice_number,
+                'no_faktur' => $stockIn->no_faktur ?? null,
                 'date' => $stockIn->date ? $stockIn->date->format('Y-m-d') : now()->format('Y-m-d'),
                 'note' => $stockIn->note,
                 'items' => $stockIn->items->map(fn ($item) => [
@@ -846,6 +851,7 @@ class StockInController extends Controller
             'warehouse_id' => ['required', 'exists:warehouses,id'],
             'period_id' => ['nullable', 'exists:periods,id'],
             'invoice_number' => ['nullable', 'string', 'max:100', 'unique:stock_ins,invoice_number'],
+            'no_faktur' => ['nullable', 'string', 'max:100'],
             'date' => ['required', 'date'],
             'note' => ['nullable', 'string'],
             'items' => ['required', 'array', 'min:1'],
@@ -861,15 +867,24 @@ class StockInController extends Controller
             ? $validated['invoice_number']
             : $this->generateUniqueInvoiceNumber($validated['date']);
 
-        DB::transaction(function () use ($validated, $request, $invoiceNumber) {
-            $stockIn = StockIn::create([
+        $stockInCols = $this->getTableColumns('stock_ins');
+        $noFaktur = isset($validated['no_faktur']) && trim((string) $validated['no_faktur']) !== ''
+            ? trim((string) $validated['no_faktur'])
+            : null;
+
+        DB::transaction(function () use ($validated, $request, $invoiceNumber, $stockInCols, $noFaktur) {
+            $payload = [
                 'warehouse_id' => (int) $validated['warehouse_id'],
                 'user_id' => $request->user()->id,
                 'period_id' => $validated['period_id'] ?? null,
                 'invoice_number' => $invoiceNumber,
                 'date' => $validated['date'],
                 'note' => $validated['note'] ?? null,
-            ]);
+            ];
+            if (isset($stockInCols['no_faktur'])) {
+                $payload['no_faktur'] = $noFaktur;
+            }
+            $stockIn = StockIn::create($payload);
 
             $this->bulkInsertItemsAndIncrementStocks($stockIn, $validated['items'], (int) $request->user()->id, 'Stock In / Receipt');
         });
@@ -882,6 +897,7 @@ class StockInController extends Controller
         $validated = $request->validate([
             'warehouse_id' => ['required', 'exists:warehouses,id'],
             'period_id' => ['nullable', 'exists:periods,id'],
+            'no_faktur' => ['nullable', 'string', 'max:100'],
             'date' => ['required', 'date'],
             'note' => ['nullable', 'string'],
             'items' => ['required', 'array', 'min:1'],
@@ -893,7 +909,12 @@ class StockInController extends Controller
 
         $this->validateBatchReferences($validated['items']);
 
-        DB::transaction(function () use ($validated, $request, $stockIn) {
+        $stockInCols = $this->getTableColumns('stock_ins');
+        $noFaktur = isset($validated['no_faktur']) && trim((string) $validated['no_faktur']) !== ''
+            ? trim((string) $validated['no_faktur'])
+            : null;
+
+        DB::transaction(function () use ($validated, $request, $stockIn, $stockInCols, $noFaktur) {
             $stockIn->load('items');
             $userId = (int) $request->user()->id;
 
@@ -902,12 +923,16 @@ class StockInController extends Controller
             $stockIn->items()->delete();
 
             // 2. Update header (invoice_number unchanged)
-            $stockIn->update([
+            $payload = [
                 'warehouse_id' => (int) $validated['warehouse_id'],
                 'period_id' => $validated['period_id'] ?? null,
                 'date' => $validated['date'],
                 'note' => $validated['note'] ?? null,
-            ]);
+            ];
+            if (isset($stockInCols['no_faktur'])) {
+                $payload['no_faktur'] = $noFaktur;
+            }
+            $stockIn->update($payload);
 
             // 3. Bulk insert new items & increment stocks
             $this->bulkInsertItemsAndIncrementStocks($stockIn, $validated['items'], $userId, 'Update Stock In');
@@ -953,5 +978,236 @@ class StockInController extends Controller
         $pdf = Pdf::loadView('pdf.stock_in_report', compact('stockIns'));
 
         return $pdf->stream('Laporan_Penerimaan_Barang_StockIn.pdf');
+    }
+
+    public function detailPerPeriode(Request $request)
+    {
+        ['periods' => $periods, 'activePeriod' => $activePeriod] = $this->getPeriodsWithActiveMeta();
+
+        $rawPeriodId = $request->input('period_id');
+        $sellerId = $request->input('seller_id');
+        $sellerFilter = ($sellerId !== null && $sellerId !== '' && $sellerId !== 'all') ? (string) $sellerId : null;
+        $noFakturFilter = $sellerFilter !== null
+            ? trim((string) $request->input('no_faktur', ''))
+            : '';
+
+        if ($noFakturFilter !== '') {
+            // When filtering by a specific faktur, ignore period so rows with period_id = NULL always show up
+            $effectivePeriodId = 'all';
+        } elseif ($rawPeriodId === null || $rawPeriodId === '') {
+            $effectivePeriodId = $activePeriod ? (string) $activePeriod->id : 'all';
+        } else {
+            $effectivePeriodId = (string) $rawPeriodId;
+        }
+
+        $search = trim((string) $request->input('search', ''));
+
+        $stockInCols = $this->getTableColumns('stock_ins');
+        $hasNoFakturCol = isset($stockInCols['no_faktur']);
+
+        $sellers = Seller::active()
+            ->select('id', 'seller_name')
+            ->orderBy('seller_name')
+            ->get();
+
+        // Always list all non-empty fakturs belonging to the selected seller (regardless of period or date range)
+        $fakturs = ($hasNoFakturCol && $sellerFilter !== null)
+            ? DB::table('stock_ins as si')
+                ->join('stock_in_items as sii', 'sii.stock_in_id', '=', 'si.id')
+                ->join('product_variants as pv', 'pv.id', '=', 'sii.product_variant_id')
+                ->join('products as p', 'p.id', '=', 'pv.product_id')
+                ->where('p.seller_id', $sellerFilter)
+                ->whereNotNull('si.no_faktur')
+                ->where('si.no_faktur', '!=', '')
+                ->distinct()
+                ->orderBy('si.no_faktur')
+                ->pluck('si.no_faktur')
+                ->values()
+            : collect();
+
+        $rowsQuery = DB::table('stock_in_items as sii')
+            ->join('stock_ins as si', 'si.id', '=', 'sii.stock_in_id')
+            ->join('product_variants as pv', 'pv.id', '=', 'sii.product_variant_id')
+            ->join('products as p', 'p.id', '=', 'pv.product_id')
+            ->leftJoin('sellers as sel', 'sel.id', '=', 'p.seller_id')
+            ->leftJoin('periods as per', 'per.id', '=', 'si.period_id')
+            ->leftJoin('konveksis as k', 'k.id', '=', 'sii.konveksi_id')
+            ->when($effectivePeriodId !== 'all', fn ($q) => $q->where('si.period_id', $effectivePeriodId))
+            ->when($sellerFilter !== null, fn ($q) => $q->where('p.seller_id', $sellerFilter))
+            ->when($hasNoFakturCol && $noFakturFilter !== '', fn ($q) => $q->where('si.no_faktur', $noFakturFilter))
+            ->when($search !== '', function ($q) use ($search, $hasNoFakturCol) {
+                $q->where(function ($sub) use ($search, $hasNoFakturCol) {
+                    $sub->where('pv.sku', 'like', "%{$search}%")
+                        ->orWhere('p.product_name', 'like', "%{$search}%")
+                        ->orWhere('si.invoice_number', 'like', "%{$search}%")
+                        ->when($hasNoFakturCol, fn ($fq) => $fq->orWhere('si.no_faktur', 'like', "%{$search}%"))
+                        ->orWhere('sel.seller_name', 'like', "%{$search}%");
+                });
+            });
+
+        $aggregatedRows = $rowsQuery
+            ->selectRaw('
+                COALESCE(p.seller_id, 0) as seller_id,
+                COALESCE(sel.seller_name, "Tanpa Mitra") as seller_name,
+                COALESCE(si.period_id, 0) as period_id,
+                COALESCE(per.name, "Tanpa Periode") as period_name,
+                pv.id as variant_id,
+                pv.sku,
+                p.product_name,
+                pv.size,
+                pv.color,
+                COALESCE(k.name, "-") as konveksi_name,
+                COUNT(DISTINCT si.id) as invoice_count,
+                SUM(sii.qty) as total_qty,
+                AVG(sii.price) as avg_price,
+                SUM(sii.qty * sii.price) as total_hpp
+            ')
+            ->groupBy(
+                DB::raw('COALESCE(p.seller_id, 0)'),
+                DB::raw('COALESCE(sel.seller_name, "Tanpa Mitra")'),
+                DB::raw('COALESCE(si.period_id, 0)'),
+                DB::raw('COALESCE(per.name, "Tanpa Periode")'),
+                'pv.id',
+                'pv.sku',
+                'p.product_name',
+                'pv.size',
+                'pv.color',
+                DB::raw('COALESCE(k.name, "-")')
+            )
+            ->get();
+
+        // Total distinct invoices across matching filter
+        $totalInvoices = DB::table('stock_in_items as sii')
+            ->join('stock_ins as si', 'si.id', '=', 'sii.stock_in_id')
+            ->join('product_variants as pv', 'pv.id', '=', 'sii.product_variant_id')
+            ->join('products as p', 'p.id', '=', 'pv.product_id')
+            ->leftJoin('sellers as sel', 'sel.id', '=', 'p.seller_id')
+            ->when($effectivePeriodId !== 'all', fn ($q) => $q->where('si.period_id', $effectivePeriodId))
+            ->when($sellerFilter !== null, fn ($q) => $q->where('p.seller_id', $sellerFilter))
+            ->when($hasNoFakturCol && $noFakturFilter !== '', fn ($q) => $q->where('si.no_faktur', $noFakturFilter))
+            ->when($search !== '', function ($q) use ($search, $hasNoFakturCol) {
+                $q->where(function ($sub) use ($search, $hasNoFakturCol) {
+                    $sub->where('pv.sku', 'like', "%{$search}%")
+                        ->orWhere('p.product_name', 'like', "%{$search}%")
+                        ->orWhere('si.invoice_number', 'like', "%{$search}%")
+                        ->when($hasNoFakturCol, fn ($fq) => $fq->orWhere('si.no_faktur', 'like', "%{$search}%"))
+                        ->orWhere('sel.seller_name', 'like', "%{$search}%");
+                });
+            })
+            ->distinct('si.id')
+            ->count('si.id');
+
+        $grouped = [];
+        $grandQty = 0;
+        $grandHpp = 0.0;
+        $grandSkus = 0;
+
+        foreach ($aggregatedRows as $row) {
+            $sId = (int) $row->seller_id;
+            $sKey = (string) $sId;
+            $qty = (int) $row->total_qty;
+            $hpp = (float) $row->total_hpp;
+
+            if (! isset($grouped[$sKey])) {
+                $grouped[$sKey] = [
+                    'seller_id' => $sId,
+                    'seller_name' => (string) $row->seller_name,
+                    'total_qty' => 0,
+                    'total_hpp' => 0.0,
+                    'sku_count' => 0,
+                    'periods_seen' => [],
+                    'items' => [],
+                ];
+            }
+
+            $grouped[$sKey]['total_qty'] += $qty;
+            $grouped[$sKey]['total_hpp'] += $hpp;
+            $grouped[$sKey]['sku_count']++;
+            $grouped[$sKey]['periods_seen'][(int) $row->period_id] = (string) $row->period_name;
+
+            $grouped[$sKey]['items'][] = [
+                'variant_id' => (int) $row->variant_id,
+                'sku' => (string) $row->sku,
+                'product_name' => (string) $row->product_name,
+                'size' => (string) ($row->size ?? '-'),
+                'color' => (string) ($row->color ?? '-'),
+                'konveksi_name' => (string) $row->konveksi_name,
+                'period_id' => (int) $row->period_id,
+                'period_name' => (string) $row->period_name,
+                'invoice_count' => (int) $row->invoice_count,
+                'total_qty' => $qty,
+                'avg_price' => (float) $row->avg_price,
+                'total_hpp' => $hpp,
+            ];
+
+            $grandQty += $qty;
+            $grandHpp += $hpp;
+            $grandSkus++;
+        }
+
+        $sellerGroups = array_values(array_map(function (array $group) {
+            usort($group['items'], function (array $a, array $b): int {
+                $baseA = $this->extractBaseSkuForSort($a['sku'], $a['size']);
+                $baseB = $this->extractBaseSkuForSort($b['sku'], $b['size']);
+                $baseCmp = strnatcasecmp($baseA, $baseB);
+                if ($baseCmp !== 0) {
+                    return $baseCmp;
+                }
+
+                $rankA = $this->getApparelSizeRank($a['size'], $a['sku']);
+                $rankB = $this->getApparelSizeRank($b['size'], $b['sku']);
+                if ($rankA !== $rankB) {
+                    return $rankA <=> $rankB;
+                }
+
+                return strnatcasecmp($a['sku'], $b['sku']);
+            });
+
+            $group['period_count'] = count($group['periods_seen']);
+            $group['period_names'] = array_values($group['periods_seen']);
+            unset($group['periods_seen']);
+
+            return $group;
+        }, $grouped));
+
+        usort($sellerGroups, static function (array $a, array $b): int {
+            if ($a['seller_id'] === 0 && $b['seller_id'] !== 0) {
+                return 1;
+            }
+            if ($a['seller_id'] !== 0 && $b['seller_id'] === 0) {
+                return -1;
+            }
+
+            return strnatcasecmp($a['seller_name'], $b['seller_name']);
+        });
+
+        $selectedPeriodName = $effectivePeriodId === 'all'
+            ? 'Semua Periode'
+            : ($periods->firstWhere('id', (int) $effectivePeriodId)?->name ?? 'Periode Terpilih');
+
+        return Inertia::render('Superadmin/Warehouse/StockIn/DetailPerPeriode', [
+            'sellerGroups' => $sellerGroups,
+            'periods' => $periods->map(fn ($p) => [
+                'id' => (int) $p->id,
+                'name' => (string) $p->name,
+                'is_active' => (bool) ($p->is_active ?? $p->is_public ?? false),
+            ])->values(),
+            'sellers' => $sellers,
+            'fakturs' => $fakturs,
+            'summary' => [
+                'total_sellers' => count($sellerGroups),
+                'total_invoices' => (int) $totalInvoices,
+                'total_skus' => $grandSkus,
+                'total_qty' => $grandQty,
+                'total_hpp' => $grandHpp,
+                'selected_period_name' => $selectedPeriodName,
+            ],
+            'filters' => [
+                'period_id' => $effectivePeriodId,
+                'seller_id' => $sellerFilter ?? '',
+                'no_faktur' => $noFakturFilter,
+                'search' => $search,
+            ],
+        ]);
     }
 }

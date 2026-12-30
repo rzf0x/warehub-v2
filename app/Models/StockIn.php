@@ -16,6 +16,7 @@ class StockIn extends Model
         'user_id',
         'period_id',
         'invoice_number',
+        'no_faktur',
         'date',
         'note',
     ];

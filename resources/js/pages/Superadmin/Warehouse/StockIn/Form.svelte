@@ -83,6 +83,7 @@
         warehouse_id: number;
         period_id: number | null;
         invoice_number: string;
+        no_faktur?: string | null;
         date: string;
         note: string | null;
         items: ExistingStockInItem[];
@@ -163,6 +164,7 @@
         warehouse_id: stockIn?.warehouse_id ?? warehouses[0]?.id ?? '',
         period_id: resolveInitialPeriodId(),
         invoice_number: stockIn?.invoice_number || defaultInvoiceNumber || generateFallbackInvoice(),
+        no_faktur: stockIn?.no_faktur ?? '',
         date: stockIn?.date ?? new Date().toISOString().split('T')[0],
         note: stockIn?.note ?? '',
     });
@@ -600,6 +602,7 @@
             warehouse_id: headerForm.warehouse_id,
             period_id: headerForm.period_id || null,
             invoice_number: headerForm.invoice_number,
+            no_faktur: headerForm.no_faktur?.trim() || null,
             date: headerForm.date,
             note: headerForm.note || null,
             items: payloadItems,
@@ -729,6 +732,23 @@
                     />
                     {#if serverErrors.invoice_number}
                         <p class="mt-1 text-xs text-rose-600 dark:text-rose-400">{serverErrors.invoice_number}</p>
+                    {/if}
+                </div>
+
+                <div>
+                    <label for="no_faktur" class="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                        No. Faktur <span class="text-[10px] text-slate-400">(Opsional)</span>
+                    </label>
+                    <input
+                        id="no_faktur"
+                        type="text"
+                        bind:value={headerForm.no_faktur}
+                        placeholder="Contoh: FKT-001"
+                        maxlength="100"
+                        class="w-full rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                    />
+                    {#if serverErrors.no_faktur}
+                        <p class="mt-1 text-xs text-rose-600 dark:text-rose-400">{serverErrors.no_faktur}</p>
                     {/if}
                 </div>
 

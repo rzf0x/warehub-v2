@@ -102,16 +102,13 @@ class StockOutController extends Controller
             ->orderByDesc('id')
             ->get();
 
-        // Fallback HPP map only when stock_outs.total_amount column is missing or zero
-        $missingHppIds = $stockOuts
-            ->filter(fn ($so) => !$hasTotalAmount || (float) ($so->total_amount ?? 0) <= 0)
-            ->pluck('id')
-            ->all();
-
+        // Always compute authoritative HPP directly from stock_out_items (1 fast query)
+        // so stale stock_outs.total_amount values never skew Est. Untung.
+        $stockOutIds = $stockOuts->pluck('id')->all();
         $computedHppMap = [];
-        if (!empty($missingHppIds)) {
+        if (!empty($stockOutIds)) {
             $computedHppMap = DB::table('stock_out_items')
-                ->whereIn('stock_out_id', $missingHppIds)
+                ->whereIn('stock_out_id', $stockOutIds)
                 ->selectRaw('stock_out_id, COALESCE(SUM(qty * price), 0) as calc_hpp')
                 ->groupBy('stock_out_id')
                 ->pluck('calc_hpp', 'stock_out_id')
@@ -143,9 +140,7 @@ class StockOutController extends Controller
 
         foreach ($stockOuts as $so) {
             $rowQty = (int) ($so->items_sum_qty ?? 0);
-            $rowHpp = ($hasTotalAmount && (float) ($so->total_amount ?? 0) > 0)
-                ? (float) $so->total_amount
-                : (float) ($computedHppMap[$so->id] ?? 0);
+            $rowHpp = (float) ($computedHppMap[$so->id] ?? 0);
             $so->total_amount = $rowHpp;
             $rowGmvAds = $hasGmvAds ? (float) ($so->gmv_ads ?? 0) : 0.0;
             $so->gmv_ads = $rowGmvAds;

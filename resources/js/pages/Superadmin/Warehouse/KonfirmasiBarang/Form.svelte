@@ -420,6 +420,9 @@
         nextSize: string
     ): FormKonfirmasiItem[] {
         return items.map((it) => {
+            if (it.size && it.size.trim() !== '') {
+                return it;
+            }
             const prod = it.product_id
                 ? sellerProducts.find(
                       (p) => String(p.id) === String(it.product_id)
@@ -523,7 +526,6 @@
         );
         entries = entries.map((entry, eIdx) => {
             if (eIdx !== entryIndex) return entry;
-            const lockedSize = entry.size_awal;
             return {
                 ...entry,
                 items: entry.items.map((it, iIdx) => {
@@ -533,18 +535,55 @@
                             ...it,
                             product_id: '',
                             product_variant_id: null,
-                            size: lockedSize,
+                            size: it.size || entry.size_awal,
                             hpp: 0,
                         };
                     }
-                    const matchedVar = resolveVariant(prod, lockedSize);
+                    const nextSize =
+                        it.size && prod.sizes.includes(it.size)
+                            ? it.size
+                            : entry.size_awal &&
+                                prod.sizes.includes(entry.size_awal)
+                              ? entry.size_awal
+                              : prod.sizes.length > 0
+                                ? prod.sizes[0]
+                                : it.size || entry.size_awal;
+                    const matchedVar = resolveVariant(prod, nextSize);
                     return {
                         ...it,
                         product_id: String(prod.id),
                         product_variant_id: matchedVar?.id ?? null,
                         barang_konfirmasi: formatProductLabel(prod),
-                        size: lockedSize,
+                        size: nextSize,
                         hpp: Number(matchedVar?.price ?? 0),
+                    };
+                }),
+            };
+        });
+    }
+
+    function handleKonfirmasiSizeChange(
+        entryIndex: number,
+        itemIndex: number,
+        nextSize: string
+    ) {
+        entries = entries.map((entry, eIdx) => {
+            if (eIdx !== entryIndex) return entry;
+            return {
+                ...entry,
+                items: entry.items.map((it, iIdx) => {
+                    if (iIdx !== itemIndex) return it;
+                    const prod = it.product_id
+                        ? sellerProducts.find(
+                              (p) => String(p.id) === String(it.product_id)
+                          )
+                        : null;
+                    const matchedVar = resolveVariant(prod, nextSize);
+                    return {
+                        ...it,
+                        size: nextSize,
+                        product_variant_id: matchedVar?.id ?? null,
+                        hpp: matchedVar ? Number(matchedVar.price ?? 0) : it.hpp,
                     };
                 }),
             };
@@ -597,7 +636,7 @@
             const validItems = entry.items
                 .map((it) => ({
                     barang_konfirmasi: it.barang_konfirmasi.trim(),
-                    size: entry.size_awal.trim() || it.size.trim(),
+                    size: it.size.trim() || entry.size_awal.trim(),
                     product_variant_id: it.product_variant_id ?? null,
                     hpp: Number(it.hpp) || 0,
                     qty: Number(it.qty) || 0,
@@ -1187,17 +1226,48 @@
                                                             for={`kb-item-size-${entryIdx}-${itemIdx}`}
                                                             class="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-400"
                                                         >
-                                                            Size (Ikut Awal)
+                                                            Size
                                                         </label>
-                                                        <input
-                                                            id={`kb-item-size-${entryIdx}-${itemIdx}`}
-                                                            type="text"
-                                                            value={entry.size_awal}
-                                                            readonly
-                                                            placeholder="-"
-                                                            title="Size otomatis mengikuti Size Awal dan tidak dapat diubah manual"
-                                                            class="w-full cursor-not-allowed rounded-xl border border-slate-200 bg-slate-100 px-3 py-2 text-xs font-bold text-slate-600 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300"
-                                                        />
+                                                        {#if getSizesForProductId(item.product_id).length > 0}
+                                                            <select
+                                                                id={`kb-item-size-${entryIdx}-${itemIdx}`}
+                                                                value={item.size}
+                                                                onchange={(e) =>
+                                                                    handleKonfirmasiSizeChange(
+                                                                        entryIdx,
+                                                                        itemIdx,
+                                                                        (
+                                                                            e.currentTarget as HTMLSelectElement
+                                                                        ).value
+                                                                    )}
+                                                                class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-800 focus:ring-2 focus:ring-violet-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                                                            >
+                                                                <option value="">
+                                                                    Pilih Size
+                                                                </option>
+                                                                {#each getSizesForProductId(item.product_id) as sz}
+                                                                    <option value={sz}>
+                                                                        {sz}
+                                                                    </option>
+                                                                {/each}
+                                                            </select>
+                                                        {:else}
+                                                            <input
+                                                                id={`kb-item-size-${entryIdx}-${itemIdx}`}
+                                                                type="text"
+                                                                value={item.size}
+                                                                oninput={(e) =>
+                                                                    handleKonfirmasiSizeChange(
+                                                                        entryIdx,
+                                                                        itemIdx,
+                                                                        (
+                                                                            e.currentTarget as HTMLInputElement
+                                                                        ).value
+                                                                    )}
+                                                                placeholder="Contoh: 3XL"
+                                                                class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-800 focus:ring-2 focus:ring-violet-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                                                            />
+                                                        {/if}
                                                         {#if item.hpp > 0}
                                                             <div
                                                                 class="mt-1 text-[10px] font-semibold text-slate-500 dark:text-slate-400"

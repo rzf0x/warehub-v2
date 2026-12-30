@@ -23,6 +23,7 @@
         id: number;
         detail_key?: string;
         invoice_number: string;
+        no_faktur?: string | null;
         date: string;
         note: string | null;
         warehouse?: { id: number; name: string } | null;
@@ -301,6 +302,14 @@
             </div>
 
             <div class="flex flex-wrap items-center gap-2">
+                <Link
+                    href="/superadmin/warehouse/stock-in/detail-per-periode"
+                    class="inline-flex items-center gap-2 rounded-xl border border-[#E6007A]/25 dark:border-[#E6007A]/35 bg-[#E6007A]/5 dark:bg-[#E6007A]/15 px-3.5 py-2.5 text-xs font-semibold text-[#E6007A] dark:text-pink-300 hover:bg-[#E6007A]/10 dark:hover:bg-[#E6007A]/25 transition-colors shadow-xs"
+                >
+                    <Calendar class="h-4 w-4 text-[#E6007A] dark:text-pink-400" />
+                    Detail Per-Periode
+                </Link>
+
                 <a
                     href={pdfReportUrl}
                     target="_blank"
@@ -612,6 +621,13 @@
                                     class="px-4 py-3.5 font-mono font-bold text-[#E6007A] dark:text-pink-400 whitespace-nowrap"
                                 >
                                     {item.invoice_number}
+                                    {#if item.no_faktur}
+                                        <div
+                                            class="text-[10px] font-mono font-semibold text-indigo-600 dark:text-indigo-400"
+                                        >
+                                            Faktur: {item.no_faktur}
+                                        </div>
+                                    {/if}
                                     <div
                                         class="text-[10px] font-sans font-normal text-slate-400"
                                     >

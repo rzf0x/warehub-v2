@@ -46,6 +46,7 @@
             id: number;
             detail_key: string;
             invoice_number: string;
+            no_faktur?: string | null;
             date: string;
             note: string | null;
             warehouse: { id: number; name: string } | null;
@@ -227,6 +228,11 @@
                     <h1 class="text-2xl font-bold text-[#E6007A] dark:text-pink-400 tracking-tight font-mono">
                         {stockIn.invoice_number}
                     </h1>
+                    {#if stockIn.no_faktur}
+                        <span class="inline-flex items-center rounded-full bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 px-2.5 py-0.5 text-[11px] font-mono font-bold text-indigo-700 dark:text-indigo-300">
+                            Faktur: {stockIn.no_faktur}
+                        </span>
+                    {/if}
                     <span class="inline-flex items-center rounded-full bg-[#E6007A]/10 border border-[#E6007A]/25 px-2.5 py-0.5 text-[11px] font-bold text-[#E6007A] dark:text-pink-300">
                         Read-Only
                     </span>
