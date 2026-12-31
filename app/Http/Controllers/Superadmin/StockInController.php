@@ -1020,8 +1020,8 @@ class StockInController extends Controller
                 ->whereNotNull('si.no_faktur')
                 ->where('si.no_faktur', '!=', '')
                 ->distinct()
-                ->orderBy('si.no_faktur')
                 ->pluck('si.no_faktur')
+                ->sort(SORT_NATURAL | SORT_FLAG_CASE)
                 ->values()
             : collect();
 
