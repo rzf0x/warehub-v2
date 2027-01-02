@@ -16,6 +16,7 @@
 
     interface InvoiceRow {
         id: number;
+        detail_key?: string;
         invoice_number: string;
         no_faktur: string;
         date: string;
@@ -437,19 +438,13 @@
                                         />
                                     </td>
                                     <td class="p-3.5 font-mono font-bold text-[#E6007A] dark:text-pink-400 whitespace-nowrap">
-                                        {#if (inv.no_faktur ?? "").trim() !== ""}
-                                            <Link
-                                                href={`/superadmin/warehouse/stock-in/detail-per-periode?no_faktur=${encodeURIComponent(inv.no_faktur.trim())}&period_id=all&seller_id=${sellerId}`}
-                                                class="hover:underline decoration-[#E6007A]/60 underline-offset-2"
-                                                title={`Lihat detail faktur ${inv.no_faktur}`}
-                                            >
-                                                {inv.invoice_number}
-                                            </Link>
-                                        {:else}
-                                            <span title="Isi No. Faktur terlebih dahulu untuk melihat detail per-faktur">
-                                                {inv.invoice_number}
-                                            </span>
-                                        {/if}
+                                        <Link
+                                            href={`/superadmin/warehouse/stock-in/${inv.detail_key ?? inv.id}`}
+                                            class="hover:underline decoration-[#E6007A]/60 underline-offset-2"
+                                            title={`Lihat detail invoice ${inv.invoice_number}`}
+                                        >
+                                            {inv.invoice_number}
+                                        </Link>
                                     </td>
                                     <td class="p-3.5 whitespace-nowrap text-slate-700 dark:text-slate-200">
                                         {formatDate(inv.date)}

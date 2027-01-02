@@ -1277,6 +1277,7 @@ class StockInController extends Controller
                 ->get()
                 ->map(fn ($row) => [
                     'id' => (int) $row->id,
+                    'detail_key' => StockIn::encodeRouteKey((int) $row->id),
                     'invoice_number' => (string) $row->invoice_number,
                     'no_faktur' => (string) ($row->no_faktur ?? ''),
                     'date' => (string) ($row->date ?? ''),
